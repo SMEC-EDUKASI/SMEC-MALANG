@@ -1,0 +1,2528 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <base target="_top">
+  <script>
+// Navigasi internal: sandbox Apps Script memblokir pindah halaman (top) setelah google.script.run.
+// Halaman pertama menjadi "shell"; halaman berikutnya dirender server (smecRenderPage) ke iframe di dalamnya.
+(function () {
+  // Sesi berakhir di satu tab tidak boleh menghapus token sesi yang lebih baru (localStorage dipakai bersama).
+  window.smecForgetToken = function () {
+    try {
+      var own = window.DEVICE_TOKEN_URL || '';
+      if (!own || localStorage.getItem('AUTH2_DEVICE_TOKEN') !== own) return;
+      localStorage.removeItem('AUTH2_DEVICE_TOKEN');
+      localStorage.setItem('AUTH2_SESSION_EXPIRED', '1');
+    } catch (e) {}
+  };
+  if (window.__smecShell) {   // halaman anak: teruskan ke shell
+    window.smecGo = function (url) { window.parent.smecGo(url); };
+    return;
+  }
+  var seq = 0, frame = null;
+  // Jembatan google.script.run untuk halaman anak (argumen & hasil disalin sebagai JSON antar-frame).
+  window.__smecCall = function (name, argsJson, ok, fail) {
+    var r = google.script.run
+      .withSuccessHandler(function (v) { ok(v === undefined ? undefined : JSON.stringify(v)); })
+      .withFailureHandler(function (e) { fail(String((e && e.message) || e)); });
+    r[name].apply(r, JSON.parse(argsJson));
+  };
+  function bridge() {
+    window.__smecShell = true;
+    function mk(s, f, u) {
+      return new Proxy({}, { get: function (_, n) {
+        if (n === 'withSuccessHandler') return function (h) { return mk(h, f, u); };
+        if (n === 'withFailureHandler') return function (h) { return mk(s, h, u); };
+        if (n === 'withUserObject') return function (o) { return mk(s, f, o); };
+        return function () {
+          window.parent.__smecCall(n, JSON.stringify(Array.prototype.slice.call(arguments)),
+            function (j) { if (s) s(j === undefined || j === null ? j : JSON.parse(j), u); },
+            function (m) { if (f) f(new Error(m), u); });
+        };
+      } });
+    }
+    window.google = { script: { get run() { return mk(); } } };
+  }
+  function show(html) {
+    var inject = '<script>(' + bridge.toString() + ')();<\/script>';
+    html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (m) { return m + inject; }) : inject + html;
+    var f = document.createElement('iframe');
+    f.id = 'smecFrame';
+    f.setAttribute('allow', 'clipboard-write');
+    f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#f3f5f9';
+    f.srcdoc = html;
+    if (frame) frame.remove();
+    Array.prototype.forEach.call(document.body.children, function (c) { if (c.tagName !== 'SCRIPT') c.style.display = 'none'; });
+    document.body.style.overflow = 'hidden';
+    document.body.appendChild(f);
+    frame = f;
+    window.__smecReplaced = true;   // hentikan cek sesi milik dokumen awal
+    f.onload = function () { f.contentWindow.focus(); };
+  }
+  function message(text, url) {
+    var old = document.getElementById('smecMsg'); if (old) old.remove();
+    if (!text) return;
+    var box = document.createElement('div');
+    box.id = 'smecMsg'; box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0f2a4d;color:#fff;padding:10px 18px;border-radius:8px;font:600 14px sans-serif';
+    box.textContent = text;
+    if (url) { var a = document.createElement('a'); a.href = url.split('?')[0]; a.target = '_top'; a.textContent = ' Muat ulang aplikasi'; a.style.color = '#9fd0ff'; box.appendChild(a); }
+    document.body.appendChild(box);
+  }
+  window.smecGo = function (url) {
+    var params = {}, mine = ++seq;
+    new URL(url).searchParams.forEach(function (v, k) { params[k] = v; });
+    message('Memuat…');
+    if (params.action === 'logout') { try { sessionStorage.removeItem('SMEC_LAST_PAGE'); } catch (e) {} }
+    // ingat menu terakhir (per tab) agar refresh kembali ke sana; izin tetap diperiksa server
+    if (params.page && params.page !== 'rm_print' && params.page !== 'login' && !params.action) {
+      try { sessionStorage.setItem('SMEC_LAST_PAGE', params.page); } catch (e) {}
+    }
+    google.script.run
+      .withSuccessHandler(function (html) { if (mine !== seq) return; message(''); show(html); })
+      .withFailureHandler((function () {
+        var f = function () { if (mine === seq) message('Halaman gagal dimuat.', url); };
+        return window.SMEC && SMEC.wrapFail ? SMEC.wrapFail(f, 'smecRenderPage') : f;
+      })())
+      .smecRenderPage(params);
+  };
+})();
+</script>
+
+
+  <meta charset="UTF-8">
+
+  <title>Bukti Pelayanan Rawat Jalan</title>
+
+  <style>
+
+    /* =====================================================
+       RESET
+       ===================================================== */
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+
+      background: #e7e7e7;
+
+      color: #000;
+
+      font-family:
+        Arial,
+        Helvetica,
+        sans-serif;
+
+      font-size: 12px;
+    }
+
+
+    /* =====================================================
+       A4
+       ===================================================== */
+
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+
+
+    /* =====================================================
+       TOOLBAR
+       ===================================================== */
+
+    .toolbar {
+
+      width: 210mm;
+
+      margin: 0 auto;
+
+      padding: 7px 0;
+
+      display: flex;
+
+      justify-content: center;
+
+      align-items: center;
+
+      gap: 8px;
+    }
+
+
+    .toolbar button {
+
+      border: none;
+
+      border-radius: 3px;
+
+      padding:
+        7px 16px;
+
+      font-size: 12px;
+
+      font-weight: bold;
+
+      cursor: pointer;
+    }
+
+
+    .btn-back {
+
+      background: #d9d9d9;
+
+      color: #000;
+    }
+
+
+    .btn-print {
+
+      background: #1769e0;
+
+      color: #fff;
+    }
+
+
+    /* =====================================================
+       KERTAS A4
+       ===================================================== */
+
+    .paper {
+
+      width: 210mm;
+
+      min-height: 297mm;
+
+      margin:
+        0 auto 20px auto;
+
+      background: #fff;
+
+      /*
+       * Kiri  = 12mm
+       * Kanan = 12mm
+       *
+       * Area isi:
+       * 210 - 24 = 186mm
+       */
+
+      padding:
+        8mm
+        12mm
+        10mm
+        12mm;
+
+      box-shadow:
+        0 0 8px rgba(0, 0, 0, 0.18);
+    }
+
+
+    /* =====================================================
+       KOP SURAT
+       ===================================================== */
+
+    .header {
+
+      position: relative;
+
+      width: 100%;
+
+      height: 32mm;
+
+      border-bottom:
+        1px solid #000;
+
+      margin-bottom: 4mm;
+    }
+
+
+    /* =====================================================
+       LOGO
+       ===================================================== */
+
+    .logo {
+
+      position: absolute;
+
+      left: 0;
+
+      top: 1mm;
+
+      width: 32mm;
+
+      height: auto;
+
+      object-fit: contain;
+    }
+
+
+    /* =====================================================
+       BAGIAN TENGAH KOP
+       ===================================================== */
+
+    .clinic-header {
+
+      text-align: center;
+
+      margin-left: 33mm;
+
+      margin-right: 20mm;
+
+      padding-top: 1mm;
+    }
+
+
+    /* =====================================================
+       NAMA KLINIK
+       ===================================================== */
+
+    .clinic-name {
+
+      font-family:
+        "Times New Roman",
+        Times,
+        serif;
+
+      font-size: 20px;
+
+      font-weight: bold;
+
+      line-height: 1.2;
+
+      margin-top: 1mm;
+
+      margin-bottom: 2mm;
+
+      white-space: nowrap;
+    }
+
+
+    /* =====================================================
+       ALAMAT
+       ===================================================== */
+
+    .clinic-address {
+
+      font-family:
+        "Times New Roman",
+        Times,
+        serif;
+
+      font-size: 11px;
+
+      font-weight: normal;
+
+      line-height: 1.35;
+
+      margin-top: 1mm;
+
+      white-space: nowrap;
+    }
+
+
+    /* =====================================================
+       KONTAK
+       ===================================================== */
+
+    .clinic-contact {
+
+      font-family:
+        "Times New Roman",
+        Times,
+        serif;
+
+      font-size: 10px;
+
+      font-weight: normal;
+
+      line-height: 1.4;
+
+      white-space: nowrap;
+    }
+
+
+    /* =====================================================
+       RMK
+       ===================================================== */
+
+    .rmk {
+
+      position: absolute;
+
+      right: 0;
+
+      top: 1mm;
+
+      font-size: 9px;
+
+      font-weight: bold;
+    }
+
+
+    /* =====================================================
+       IDENTITAS PASIEN
+       ===================================================== */
+
+    .identity {
+
+      width: 100%;
+
+      border-collapse: collapse;
+
+      table-layout: fixed;
+
+      margin-bottom: 3mm;
+
+      font-size: 12px;
+    }
+
+
+    .identity td {
+
+      border:
+        1px solid #000;
+
+      padding:
+        5px 7px;
+
+      vertical-align: middle;
+    }
+
+
+    /* =====================================================
+       JUDUL KIRI IDENTITAS
+       ===================================================== */
+
+    .identity-title {
+
+      width: 24%;
+
+      text-align: center;
+
+      font-weight: bold;
+
+      font-size: 12px;
+
+      line-height: 1.35;
+    }
+
+
+    /* =====================================================
+       DATA IDENTITAS
+       ===================================================== */
+
+    .identity-data {
+
+      width: 76%;
+    }
+
+
+    .identity-row {
+
+      display: grid;
+
+      grid-template-columns:
+        30mm
+        5mm
+        1fr;
+
+      margin-bottom: 1px;
+
+      line-height: 1.45;
+    }
+
+
+    .identity-label {
+
+      text-align: left;
+    }
+
+
+    .identity-colon {
+
+      text-align: center;
+    }
+
+
+    /* =====================================================
+       LABEL SECTION
+       ===================================================== */
+
+    .section-label {
+
+      font-size: 12px;
+
+      font-weight: bold;
+
+      margin-top: 2.5mm;
+
+      margin-bottom: 1mm;
+    }
+
+
+    /* =====================================================
+       BOX
+       ===================================================== */
+
+    .box {
+
+      width: 100%;
+
+      border:
+        1px solid #000;
+
+      padding:
+        4px 7px;
+
+      min-height: 7mm;
+
+      font-size: 12px;
+
+      line-height: 1.4;
+
+      overflow-wrap: break-word;
+    }
+
+
+    /* =====================================================
+       PEMERIKSAAN VISUS
+       ===================================================== */
+
+    .visual-group {
+
+      width: 100%;
+
+      margin-top: 3.5mm;
+    }
+
+
+    .visual-title {
+
+      width: 100%;
+
+      text-align: center;
+
+      font-size: 12px;
+
+      font-weight: bold;
+
+      margin-bottom: 1.5mm;
+    }
+
+
+    /* =====================================================
+       TABEL VISUAL
+       ===================================================== */
+
+    .visual-table {
+
+      width: 100%;
+
+      border-collapse: collapse;
+
+      table-layout: fixed;
+
+      font-size: 12px;
+    }
+
+
+    /*
+
+      LABEL = 50%
+
+      OD = 25%
+
+      OS = 25%
+
+    */
+
+    .visual-table col.col-label {
+
+      width: 50%;
+    }
+
+
+    .visual-table col.col-od,
+    .visual-table col.col-os {
+
+      width: 25%;
+    }
+
+
+    .visual-table th,
+    .visual-table td {
+
+      border:
+        1px solid #000;
+
+      padding:
+        5px 8px;
+
+      height: 20px;
+
+      vertical-align: middle;
+    }
+
+
+    .visual-table th {
+
+      text-align: center;
+
+      font-size: 12px;
+
+      font-weight: bold;
+    }
+
+
+    .visual-table td.visual-label {
+
+      text-align: left;
+
+      padding-left: 8px;
+
+      white-space: nowrap;
+
+      font-size: 12px;
+    }
+
+
+    .visual-table td.visual-value {
+
+      text-align: center;
+
+      vertical-align: middle;
+
+      font-size: 12px;
+    }
+
+
+    /* =====================================================
+       KGD / TD
+       ===================================================== */
+
+    .vitals {
+
+      width: 100%;
+
+      margin:
+        3px 0 0 0;
+
+      display: table;
+
+      table-layout: fixed;
+
+      font-size: 12px;
+    }
+
+
+    .vital-row {
+
+      display: table-row;
+    }
+
+
+    .vital-item {
+
+      display: table-cell;
+
+      width: 50%;
+
+      text-align: center;
+
+      font-size: 12px;
+    }
+
+
+    .vital-label {
+
+      font-weight: bold;
+    }
+
+
+    /* =====================================================
+       DIAGNOSA
+       ===================================================== */
+
+    .diagnosis {
+
+      display: grid;
+
+      grid-template-columns:
+        22mm
+        5mm
+        1fr;
+
+      margin-top: 3.5mm;
+
+      font-size: 12px;
+
+      line-height: 1.45;
+
+      overflow-wrap: break-word;
+    }
+
+
+    .diagnosis-label {
+
+      text-align: left;
+
+      font-size: 12px;
+    }
+
+
+    .diagnosis-colon {
+
+      text-align: center;
+
+      font-size: 12px;
+    }
+
+
+    /* =====================================================
+       TERAPI / TINDAKAN
+       ===================================================== */
+
+    .therapy-title {
+
+      font-size: 12px;
+
+      font-weight: bold;
+
+      margin-top: 3.5mm;
+
+      margin-bottom: 1.5mm;
+    }
+
+
+    /* =====================================================
+       TABEL OBAT
+       ===================================================== */
+
+    .medicine-table {
+
+      width: 100%;
+
+      border-collapse: collapse;
+
+      table-layout: fixed;
+
+      font-size: 12px;
+    }
+
+
+    /*
+       No      = 8%
+       Obat    = 72%
+       Jumlah  = 20%
+    */
+
+    .medicine-table col.no {
+
+      width: 8%;
+    }
+
+
+    .medicine-table col.name {
+
+      width: 72%;
+    }
+
+
+    .medicine-table col.qty {
+
+      width: 20%;
+    }
+
+
+    .medicine-table th,
+    .medicine-table td {
+
+      border:
+        1px solid #000;
+
+      padding:
+        5px 8px;
+
+      min-height: 20px;
+
+      vertical-align: middle;
+    }
+
+
+    .medicine-table th {
+
+      text-align: center;
+
+      font-size: 12px;
+
+      font-weight: bold;
+    }
+
+
+    .medicine-table td.no {
+
+      text-align: center;
+
+      font-size: 12px;
+    }
+
+
+    .medicine-table td.name {
+
+      text-align: left;
+
+      font-size: 12px;
+
+      overflow-wrap: break-word;
+    }
+
+
+    .medicine-table td.qty {
+
+      text-align: center;
+
+      font-size: 12px;
+    }
+
+
+    /* =====================================================
+       ANJURAN
+       ===================================================== */
+
+    .advice {
+
+      display: grid;
+
+      grid-template-columns:
+        22mm
+        5mm
+        1fr;
+
+      margin-top: 3mm;
+
+      font-size: 12px;
+
+      line-height: 1.45;
+
+      overflow-wrap: break-word;
+    }
+
+
+    .advice-label {
+
+      text-align: left;
+
+      font-size: 12px;
+    }
+
+
+    .advice-colon {
+
+      text-align: center;
+
+      font-size: 12px;
+    }
+
+
+    /* =====================================================
+       DOKTER
+       ===================================================== */
+
+    .doctor-block {
+
+      width: 100%;
+
+      text-align: center;
+
+      margin-top: 8mm;
+
+      font-size: 12px;
+    }
+
+
+    .doctor-date {
+
+      margin-bottom: 5mm;
+
+      font-size: 12px;
+    }
+
+
+    .doctor-title {
+
+      margin-bottom: 9mm;
+
+      font-size: 12px;
+    }
+
+
+    .doctor-name {
+
+      font-size: 12px;
+
+      font-weight: bold;
+
+      text-decoration: underline;
+    }
+
+
+    /* =====================================================
+       LOADING
+       ===================================================== */
+
+    .loading {
+
+      width: 210mm;
+
+      min-height: 297mm;
+
+      margin: 0 auto;
+
+      background: #fff;
+
+      display: flex;
+
+      justify-content: center;
+
+      align-items: center;
+
+      font-size: 14px;
+    }
+
+
+    /* =====================================================
+       ERROR
+       ===================================================== */
+
+    .error {
+
+      width: 210mm;
+
+      min-height: 100mm;
+
+      margin: 20px auto;
+
+      background: #fff;
+
+      padding: 25px;
+
+      color: #b00020;
+
+      font-size: 14px;
+    }
+
+
+    /* =====================================================
+       PRINT
+       ===================================================== */
+
+    @media print {
+
+      html,
+      body {
+
+        background: #fff;
+      }
+
+
+      .toolbar {
+
+        display: none !important;
+      }
+
+
+      [role="tooltip"],
+      .tooltip,
+      .ui-tooltip {
+        display: none !important;
+      }
+
+
+      .paper {
+
+        width: 210mm;
+
+        min-height: 297mm;
+
+        margin: 0;
+
+        padding:
+          8mm
+          12mm
+          10mm
+          12mm;
+
+        box-shadow: none;
+      }
+
+
+      .loading,
+      .error {
+
+        width: auto;
+
+        min-height: auto;
+
+        margin: 0;
+      }
+
+
+      /*
+       * SEMUA BAGIAN MENGIKUTI
+       * LEBAR AREA A4 = 186mm
+       */
+
+      .identity,
+      .visual-group,
+      .visual-table,
+      .medicine-table,
+      .box,
+      .vitals,
+      .diagnosis,
+      .advice {
+
+        width: 100%;
+      }
+
+    }
+
+  </style>
+
+</head>
+
+
+<body>
+
+
+  <!-- =====================================================
+       TOOLBAR
+       ===================================================== -->
+
+  <div class="toolbar">
+
+    <button
+      class="btn-back"
+      onclick="kembali()">
+
+      KEMBALI
+
+    </button>
+
+
+    <button
+      class="btn-print"
+      onclick="window.print()">
+
+      PRINT
+
+    </button>
+
+  </div>
+
+
+  <!-- =====================================================
+       LOADING
+       ===================================================== -->
+
+  <div
+    id="loading"
+    class="loading">
+
+    Menyiapkan rekam medis...
+
+  </div>
+
+
+  <!-- =====================================================
+       ERROR
+       ===================================================== -->
+
+  <div
+    id="error"
+    class="error"
+    style="display:none;">
+
+  </div>
+
+
+  <!-- =====================================================
+       CONTENT
+       ===================================================== -->
+
+  <div
+    id="content"
+    style="display:none;">
+
+    <div class="paper">
+
+
+      <!-- =================================================
+           KOP SURAT
+           ================================================= -->
+
+      <div class="header">
+
+
+        <img
+          id="zmtknf"
+          class="logo"
+          src="https://lh3.googleusercontent.com/d/1w8VFN6MwmXVG7z7rYGQb5On2CY-IZVqE"
+          alt="Logo">
+
+
+        <div class="clinic-header">
+
+
+          <div class="clinic-name">
+
+            KLINIK UTAMA MATA SMEC MALANG
+
+          </div>
+
+
+          <div class="clinic-address">
+
+            Jl. Sunandar Priyo Sudarmo No.55,
+            Purwantoro, Kec. Blimbing, Kota Malang
+
+          </div>
+
+
+          <div class="clinic-contact">
+
+            Telp : 0341 - 437 3333
+            &nbsp;&nbsp;&nbsp;
+            Fax : 0341 - 437 3081
+
+          </div>
+
+
+          <div class="clinic-contact">
+
+            Email : malang@rsmatasmec.com
+
+          </div>
+
+
+        </div>
+
+
+        <div class="rmk">
+
+          RMK 26
+
+        </div>
+
+
+      </div>
+
+
+      <!-- =================================================
+           IDENTITAS PASIEN
+           ================================================= -->
+
+      <table class="identity">
+
+        <tr>
+
+
+          <td class="identity-title">
+
+            Bukti Pelayanan<br>
+            Rawat Jalan
+
+          </td>
+
+
+          <td class="identity-data">
+
+
+            <div class="identity-row">
+
+              <div class="identity-label">
+
+                No. RM
+
+              </div>
+
+
+              <div class="identity-colon">
+
+                :
+
+              </div>
+
+
+              <div id="noRM"></div>
+
+            </div>
+
+
+            <div class="identity-row">
+
+              <div class="identity-label">
+
+                NIK
+
+              </div>
+
+
+              <div class="identity-colon">
+
+                :
+
+              </div>
+
+
+              <div id="nik">
+
+                -
+
+              </div>
+
+            </div>
+
+
+            <div class="identity-row">
+
+              <div class="identity-label">
+
+                Nama
+
+              </div>
+
+
+              <div class="identity-colon">
+
+                :
+
+              </div>
+
+
+              <div id="nama"></div>
+
+            </div>
+
+
+            <div class="identity-row">
+
+              <div class="identity-label">
+
+                Tgl. Lahir / Umur
+
+              </div>
+
+
+              <div class="identity-colon">
+
+                :
+
+              </div>
+
+
+              <div id="lahirUmur"></div>
+
+            </div>
+
+
+          </td>
+
+
+        </tr>
+
+      </table>
+
+
+      <!-- =================================================
+           KELUHAN
+           ================================================= -->
+
+      <div class="section-label">
+
+        KELUHAN
+
+      </div>
+
+
+      <div
+        id="keluhan"
+        class="box">
+
+      </div>
+
+
+      <!-- =================================================
+           PEMERIKSAAN VISUS
+           ================================================= -->
+
+      <div class="visual-group">
+
+
+        <div class="visual-title">
+
+          PEMERIKSAAN VISUS DAN REFRAKSI
+
+        </div>
+
+
+        <table class="visual-table">
+
+
+          <colgroup>
+
+            <col class="col-label">
+
+            <col class="col-od">
+
+            <col class="col-os">
+
+          </colgroup>
+
+
+          <thead>
+
+            <tr>
+
+              <th></th>
+
+              <th>
+
+                OD
+
+              </th>
+
+              <th>
+
+                OS
+
+              </th>
+
+            </tr>
+
+          </thead>
+
+
+          <tbody>
+
+
+            <tr>
+
+              <td class="visual-label">
+
+                Visual Aquity
+
+              </td>
+
+
+              <td
+                id="visualOD"
+                class="visual-value">
+
+              </td>
+
+
+              <td
+                id="visualOS"
+                class="visual-value">
+
+              </td>
+
+            </tr>
+
+
+            <tr>
+
+              <td class="visual-label">
+
+                PH
+
+              </td>
+
+
+              <td
+                id="pinholeOD"
+                class="visual-value">
+
+              </td>
+
+
+              <td
+                id="pinholeOS"
+                class="visual-value">
+
+              </td>
+
+            </tr>
+
+
+            <tr>
+
+              <td class="visual-label">
+
+                Tonometri / Non Contact
+
+              </td>
+
+
+              <td
+                id="nonContactOD"
+                class="visual-value">
+
+              </td>
+
+
+              <td
+                id="nonContactOS"
+                class="visual-value">
+
+              </td>
+
+            </tr>
+
+
+            <tr>
+
+              <td class="visual-label">
+
+                Schiotz
+
+              </td>
+
+
+              <td
+                id="schiotzOD"
+                class="visual-value">
+
+              </td>
+
+
+              <td
+                id="schiotzOS"
+                class="visual-value">
+
+              </td>
+
+            </tr>
+
+
+            <tr>
+
+              <td class="visual-label">
+
+                Catatan Lainnya
+
+              </td>
+
+
+              <td class="visual-value">
+
+              </td>
+
+
+              <td class="visual-value">
+
+              </td>
+
+            </tr>
+
+
+          </tbody>
+
+        </table>
+
+      </div>
+
+
+      <!-- =================================================
+           KGD / TD
+           ================================================= -->
+
+      <div class="vitals">
+
+
+        <div class="vital-row">
+
+
+          <div class="vital-item">
+
+            <span class="vital-label">
+
+              KGD
+
+            </span>
+
+            &nbsp;:&nbsp;
+
+            <span id="kgd"></span>
+
+          </div>
+
+
+          <div class="vital-item">
+
+            <span class="vital-label">
+
+              TD
+
+            </span>
+
+            &nbsp;:&nbsp;
+
+            <span id="td"></span>
+
+          </div>
+
+
+        </div>
+
+      </div>
+
+
+      <!-- =================================================
+           DIAGNOSA
+           ================================================= -->
+
+      <div class="diagnosis">
+
+
+        <div class="diagnosis-label">
+
+          Diagnosa
+
+        </div>
+
+
+        <div class="diagnosis-colon">
+
+          :
+
+        </div>
+
+
+        <div id="diagnosa">
+
+        </div>
+
+
+      </div>
+
+
+      <!-- =================================================
+           TERAPI / TINDAKAN
+           ================================================= -->
+
+      <div class="therapy-title">
+
+        Terapi/Tindakan
+
+      </div>
+
+
+      <table class="medicine-table">
+
+
+        <colgroup>
+
+          <col class="no">
+
+          <col class="name">
+
+          <col class="qty">
+
+        </colgroup>
+
+
+        <thead>
+
+          <tr>
+
+            <th>
+
+              No.
+
+            </th>
+
+
+            <th>
+
+              Obat &amp; Dosis
+
+            </th>
+
+
+            <th>
+
+              Jumlah
+
+            </th>
+
+          </tr>
+
+        </thead>
+
+
+        <tbody
+          id="medicineBody">
+
+        </tbody>
+
+
+      </table>
+
+
+      <!-- =================================================
+           ANJURAN
+           ================================================= -->
+
+      <div class="advice">
+
+
+        <div class="advice-label">
+
+          Anjuran
+
+        </div>
+
+
+        <div class="advice-colon">
+
+          :
+
+        </div>
+
+
+        <div id="anjuran">
+
+        </div>
+
+
+      </div>
+
+
+      <!-- =================================================
+           DOKTER
+           ================================================= -->
+
+      <div class="doctor-block">
+
+
+        <div
+          id="doctorDate"
+          class="doctor-date">
+
+        </div>
+
+
+        <div class="doctor-title">
+
+          Dokter
+
+        </div>
+
+
+        <div
+          id="doctorName"
+          class="doctor-name">
+
+        </div>
+
+
+      </div>
+
+
+    </div>
+
+  </div>
+
+
+  <script>
+
+
+    /* ===== Integrasi SMEC: sesi utama (token disuntikkan server setelah sesi + izin REKAM_MEDIS diverifikasi) ===== */
+    const RM_DEVICE_TOKEN = __SMEC_deviceToken__;
+    const RM_APP_URL = __SMEC_appUrl__;
+
+    function rmSessionEnded() {
+      try { window.smecForgetToken(); } catch (e) {}
+      window.smecGo(RM_APP_URL + '?action=logout');
+    }
+
+    function rmRun() {
+      var okFn = function () {}, failFn = function () {};
+      var b = {
+        withSuccessHandler: function (f) { okFn = f; return b; },
+        withFailureHandler: function (f) { failFn = f; return b; }
+      };
+      function exec(name, args) {
+        var runner = google.script.run.withSuccessHandler(okFn).withFailureHandler(function (err) {
+          var msg = (err && err.message) ? String(err.message) : '';
+          if (/Sesi tidak valid|sudah berakhir/i.test(msg)) { rmSessionEnded(); return; }
+          return failFn.apply(null, arguments);
+        });
+        runner[name].apply(runner, [RM_DEVICE_TOKEN].concat(args));
+      }
+      b.cariData = function (noRM, tanggal) { exec('RM_apiCariData', [noRM, tanggal]); };
+      b.getCachedPrintData = function (noRM, tanggal) { exec('RM_apiGetCachedPrintData', [noRM, tanggal]); };
+      // Kembali ke halaman Rekam Medis di shell utama lewat kode navigasi sekali pakai.
+      b.getWebAppUrl = function () {
+        google.script.run.withSuccessHandler(function (r) {
+          if (r && r.ok && r.code) okFn(RM_APP_URL + '?page=rekam_medis&nc=' + encodeURIComponent(r.code));
+          else rmSessionEnded();
+        }).withFailureHandler(function () { failFn.apply(null, arguments); }).issueNavCode(RM_DEVICE_TOKEN);
+      };
+      return b;
+    }
+
+    /* =====================================================
+       PARAMETER DARI CODE.GS
+       ===================================================== */
+
+    const NO_RM =
+      __SMEC_rm__;
+
+
+    const TANGGAL =
+      __SMEC_tanggal__;
+
+
+    /* =====================================================
+       ESCAPE HTML
+       ===================================================== */
+
+    function esc(value) {
+
+      if (
+        value === null ||
+        value === undefined
+      ) {
+
+        return '';
+
+      }
+
+
+      return String(value)
+
+        .replace(/&/g, '&amp;')
+
+        .replace(/</g, '&lt;')
+
+        .replace(/>/g, '&gt;')
+
+        .replace(/"/g, '&quot;')
+
+        .replace(/'/g, '&#039;');
+
+    }
+
+
+    /* =====================================================
+       SET TEXT
+       ===================================================== */
+
+    function normalizeDisplayValue(value) {
+
+      if (
+        value === null ||
+        value === undefined
+      ) {
+        return '';
+      }
+
+      if (typeof value === 'string') {
+
+        const trimmed =
+          value.trim();
+
+        if (
+          trimmed.charAt(0) === '[' &&
+          trimmed.charAt(trimmed.length - 1) === ']'
+        ) {
+
+          try {
+
+            const parsed =
+              JSON.parse(trimmed);
+
+            if (Array.isArray(parsed)) {
+
+              return parsed
+                .map(function(item) {
+                  return item === null ||
+                    item === undefined
+                    ? ''
+                    : String(item);
+                })
+                .filter(function(item) {
+                  return item !== '';
+                })
+                .join(', ');
+
+            }
+
+          } catch (err) {
+            // Gunakan nilai asli jika bukan JSON valid.
+          }
+        }
+      }
+
+      if (Array.isArray(value)) {
+
+        return value
+          .map(function(item) {
+            return item === null ||
+              item === undefined
+              ? ''
+              : String(item);
+          })
+          .filter(function(item) {
+            return item !== '';
+          })
+          .join(', ');
+
+      }
+
+      return String(value);
+    }
+
+
+    function setText(id, value) {
+
+      const el =
+        document.getElementById(id);
+
+
+      if (!el) {
+
+        return;
+
+      }
+
+
+      if (
+        value === null ||
+        value === undefined
+      ) {
+
+        el.textContent = '';
+
+        return;
+
+      }
+
+
+      el.textContent =
+        normalizeDisplayValue(value);
+
+    }
+
+
+    /* =====================================================
+       FORMAT TANGGAL
+       ===================================================== */
+
+    function formatTanggalIndonesia(value) {
+
+      if (!value) {
+
+        return '';
+
+      }
+
+
+      const parts =
+        String(value).split('-');
+
+
+      if (parts.length !== 3) {
+
+        return value;
+
+      }
+
+
+      const bulan = [
+
+        '',
+
+        'Januari',
+
+        'Februari',
+
+        'Maret',
+
+        'April',
+
+        'Mei',
+
+        'Juni',
+
+        'Juli',
+
+        'Agustus',
+
+        'September',
+
+        'Oktober',
+
+        'November',
+
+        'Desember'
+
+      ];
+
+
+      const y =
+        Number(parts[0]);
+
+
+      const m =
+        Number(parts[1]);
+
+
+      const d =
+        Number(parts[2]);
+
+
+      if (
+        !y ||
+        !m ||
+        !d
+      ) {
+
+        return value;
+
+      }
+
+
+      return (
+
+        String(d).padStart(2, '0') +
+
+        ' ' +
+
+        bulan[m] +
+
+        ' ' +
+
+        y
+
+      );
+
+    }
+
+
+    /* =====================================================
+       LOAD DATA
+       ===================================================== */
+
+    function loadData() {
+
+      if (
+        !NO_RM ||
+        !TANGGAL
+      ) {
+
+        showError(
+          'Parameter No RM atau tanggal tidak ditemukan.'
+        );
+
+        return;
+      }
+
+
+      /*
+       * FASTEST PATH:
+       * Data sudah disiapkan oleh Index.html dan disimpan
+       * di localStorage. Tidak ada google.script.run.
+       */
+      const normalizedRM =
+        String(NO_RM).replace(/\\D/g, '').padStart(10, '0');
+
+      const storageKey =
+        'RM_V56_PRINT_DATA_' +
+        TANGGAL.substring(0, 4) +
+        '_' +
+        normalizedRM +
+        '_' +
+        TANGGAL;
+
+      try {
+
+        const raw =
+          localStorage.getItem(storageKey);
+
+        if (raw) {
+
+          const stored =
+            JSON.parse(raw);
+
+          /*
+           * Cache browser berlaku 6 jam.
+           */
+          if (
+            stored &&
+            stored.savedAt &&
+            (Date.now() - stored.savedAt) < 21600000 &&
+            stored.data &&
+            stored.data.success === true
+          ) {
+
+            renderData(stored.data);
+            return;
+          }
+
+          localStorage.removeItem(storageKey);
+
+        }
+
+      } catch (storageError) {
+
+        console.warn(
+          'LOCAL STORAGE PRINT ERROR:',
+          storageError
+        );
+
+      }
+
+
+      /*
+       * FALLBACK 1:
+       * Cache server.
+       */
+      rmRun()
+
+        .withSuccessHandler(function(data) {
+
+          if (
+            data &&
+            data.success === true
+          ) {
+
+            renderData(data);
+            return;
+          }
+
+
+          /*
+           * FALLBACK 2:
+           * Cari data normal.
+           */
+          rmRun()
+
+            .withSuccessHandler(function(fallbackData) {
+
+              if (
+                fallbackData &&
+                fallbackData.success === true
+              ) {
+
+                renderData(fallbackData);
+                return;
+              }
+
+              showError(
+                fallbackData &&
+                fallbackData.message
+                  ? fallbackData.message
+                  : 'Data tidak ditemukan.'
+              );
+
+            })
+
+            .withFailureHandler(function(error) {
+
+              showError(
+                error &&
+                error.message
+                  ? error.message
+                  : String(error)
+              );
+
+            })
+
+            .cariData(
+              NO_RM,
+              TANGGAL
+            );
+
+        })
+
+        .withFailureHandler(function(error) {
+
+          console.warn(
+            'CACHE PRINT ERROR:',
+            error
+          );
+
+          rmRun()
+
+            .withSuccessHandler(function(fallbackData) {
+
+              if (
+                fallbackData &&
+                fallbackData.success === true
+              ) {
+
+                renderData(fallbackData);
+                return;
+              }
+
+              showError(
+                fallbackData &&
+                fallbackData.message
+                  ? fallbackData.message
+                  : 'Data tidak ditemukan.'
+              );
+
+            })
+
+            .withFailureHandler(function(fallbackError) {
+
+              showError(
+                fallbackError &&
+                fallbackError.message
+                  ? fallbackError.message
+                  : String(fallbackError)
+              );
+
+            })
+
+            .cariData(
+              NO_RM,
+              TANGGAL
+            );
+
+        })
+
+        .getCachedPrintData(
+          NO_RM,
+          TANGGAL
+        );
+
+    }
+
+    /* =====================================================
+       RENDER DATA
+       ===================================================== */
+
+    function renderData(data) {
+
+      document
+        .getElementById('loading')
+        .style.display = 'none';
+
+
+      document
+        .getElementById('content')
+        .style.display = 'block';
+
+
+      const pasien =
+        data.pasien || {};
+
+
+      /* ===================================================
+         IDENTITAS
+         =================================================== */
+
+      setText(
+        'noRM',
+        pasien.noRM || NO_RM
+      );
+
+
+      setText(
+        'nik',
+        data.nik || '-'
+      );
+
+
+      setText(
+        'nama',
+        pasien.namaPasien
+      );
+
+
+      /* ===================================================
+         TGL LAHIR / UMUR
+         =================================================== */
+
+      let lahirUmur = '';
+
+
+      if (pasien.tglLahir) {
+
+        lahirUmur =
+          formatTanggalIndonesia(
+            pasien.tglLahir
+          );
+
+      }
+
+
+      if (pasien.umur) {
+
+        if (lahirUmur) {
+
+          lahirUmur += ' / ';
+
+        }
+
+        lahirUmur += pasien.umur;
+
+      }
+
+
+      setText(
+        'lahirUmur',
+        lahirUmur
+      );
+
+
+      /* ===================================================
+         KELUHAN
+         =================================================== */
+
+      setText(
+        'keluhan',
+        pasien.keluhan
+      );
+
+
+      /* ===================================================
+         VISUAL AQUITY
+         =================================================== */
+
+      setText(
+        'visualOD',
+        pasien.visualAquityOD
+      );
+
+
+      setText(
+        'visualOS',
+        pasien.visualAquityOS
+      );
+
+
+      /* ===================================================
+         PH
+         =================================================== */
+
+      setText(
+        'pinholeOD',
+        pasien.pinholeOD
+      );
+
+
+      setText(
+        'pinholeOS',
+        pasien.pinholeOS
+      );
+
+
+      /* ===================================================
+         NON CONTACT
+         =================================================== */
+
+      setText(
+        'nonContactOD',
+        pasien.nonContactOD
+      );
+
+
+      setText(
+        'nonContactOS',
+        pasien.nonContactOS
+      );
+
+
+      /* ===================================================
+         SCHIOTZ
+         =================================================== */
+
+      setText(
+        'schiotzOD',
+        pasien.schiotzOD
+      );
+
+
+      setText(
+        'schiotzOS',
+        pasien.schiotzOS
+      );
+
+
+      /* ===================================================
+         KGD / TD
+         =================================================== */
+
+      setText(
+        'kgd',
+        pasien.kgd
+      );
+
+
+      setText(
+        'td',
+        pasien.td
+      );
+
+
+      /* ===================================================
+         DIAGNOSA
+         =================================================== */
+
+      setText(
+        'diagnosa',
+        pasien.diagnosa
+      );
+
+
+      /* ===================================================
+         OBAT
+         =================================================== */
+
+      renderMedicine(
+        data.obat || []
+      );
+
+
+      /* ===================================================
+         ANJURAN
+         =================================================== */
+
+      setText(
+        'anjuran',
+        pasien.medicalAnjuran
+      );
+
+
+      /* ===================================================
+         TANGGAL DOKTER
+         =================================================== */
+
+      setText(
+
+        'doctorDate',
+
+        'Malang, ' +
+
+        formatTanggalIndonesia(
+
+          data.tanggal || TANGGAL
+
+        )
+
+      );
+
+
+      /* ===================================================
+         DOKTER
+         =================================================== */
+
+      let doctorName =
+        data.dokterUtama || '';
+
+
+      if (
+        !doctorName &&
+        Array.isArray(data.dokter) &&
+        data.dokter.length > 0
+      ) {
+
+        doctorName =
+          data.dokter[0].dokter || '';
+
+      }
+
+
+      setText(
+        'doctorName',
+        doctorName
+      );
+
+    }
+
+
+    /* =====================================================
+       RENDER OBAT
+       ===================================================== */
+
+    function renderMedicine(obat) {
+
+      const body =
+        document.getElementById(
+          'medicineBody'
+        );
+
+
+      body.innerHTML = '';
+
+
+      /* ===================================================
+         TIDAK ADA OBAT
+         =================================================== */
+
+      if (
+        !Array.isArray(obat) ||
+        obat.length === 0
+      ) {
+
+        const tr =
+          document.createElement('tr');
+
+
+        tr.innerHTML = `
+
+          <td class="no">
+            -
+          </td>
+
+          <td class="name">
+          </td>
+
+          <td class="qty">
+          </td>
+
+        `;
+
+
+        body.appendChild(tr);
+
+        return;
+
+      }
+
+
+      /* ===================================================
+         DAFTAR OBAT
+         =================================================== */
+
+      obat.forEach(
+        function(item, index) {
+
+          const tr =
+            document.createElement('tr');
+
+
+          const no =
+            index + 1;
+
+
+          const nama =
+            item.namaInventory || '';
+
+
+          const jumlah =
+            item.jumlah || '';
+
+
+          tr.innerHTML = `
+
+            <td class="no">
+              ${esc(no)}
+            </td>
+
+            <td class="name">
+              ${esc(nama)}
+            </td>
+
+            <td class="qty">
+              ${esc(jumlah)}
+            </td>
+
+          `;
+
+
+          body.appendChild(tr);
+
+        }
+      );
+
+    }
+
+
+    /* =====================================================
+       ERROR
+       ===================================================== */
+
+    function showError(message) {
+
+      document
+        .getElementById('loading')
+        .style.display = 'none';
+
+
+      document
+        .getElementById('content')
+        .style.display = 'none';
+
+
+      const error =
+        document.getElementById(
+          'error'
+        );
+
+
+      error.style.display = 'block';
+
+
+      error.textContent =
+        message ||
+        'Terjadi kesalahan.';
+
+    }
+
+
+    /* =====================================================
+       KEMBALI
+       ===================================================== */
+
+    function kembali() {
+
+      if (
+        !window.__smecShell && window.history.length > 1
+      ) {
+
+        window.history.back();
+
+        return;
+
+      }
+
+
+      rmRun()
+
+        .withSuccessHandler(
+          function(url) {
+
+            window.smecGo(url);
+
+          }
+        )
+
+        .getWebAppUrl();
+
+    }
+
+
+    /* =====================================================
+       START
+       ===================================================== */
+
+    window.addEventListener(
+      'DOMContentLoaded',
+      loadData
+    );
+
+  </script>
+
+</body>
+</html>

@@ -1,0 +1,1737 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <base target="_top">
+  <script>
+// Navigasi internal: sandbox Apps Script memblokir pindah halaman (top) setelah google.script.run.
+// Halaman pertama menjadi "shell"; halaman berikutnya dirender server (smecRenderPage) ke iframe di dalamnya.
+(function () {
+  // Sesi berakhir di satu tab tidak boleh menghapus token sesi yang lebih baru (localStorage dipakai bersama).
+  window.smecForgetToken = function () {
+    try {
+      var own = window.DEVICE_TOKEN_URL || '';
+      if (!own || localStorage.getItem('AUTH2_DEVICE_TOKEN') !== own) return;
+      localStorage.removeItem('AUTH2_DEVICE_TOKEN');
+      localStorage.setItem('AUTH2_SESSION_EXPIRED', '1');
+    } catch (e) {}
+  };
+  if (window.__smecShell) {   // halaman anak: teruskan ke shell
+    window.smecGo = function (url) { window.parent.smecGo(url); };
+    return;
+  }
+  var seq = 0, frame = null;
+  // Jembatan google.script.run untuk halaman anak (argumen & hasil disalin sebagai JSON antar-frame).
+  window.__smecCall = function (name, argsJson, ok, fail) {
+    var r = google.script.run
+      .withSuccessHandler(function (v) { ok(v === undefined ? undefined : JSON.stringify(v)); })
+      .withFailureHandler(function (e) { fail(String((e && e.message) || e)); });
+    r[name].apply(r, JSON.parse(argsJson));
+  };
+  function bridge() {
+    window.__smecShell = true;
+    function mk(s, f, u) {
+      return new Proxy({}, { get: function (_, n) {
+        if (n === 'withSuccessHandler') return function (h) { return mk(h, f, u); };
+        if (n === 'withFailureHandler') return function (h) { return mk(s, h, u); };
+        if (n === 'withUserObject') return function (o) { return mk(s, f, o); };
+        return function () {
+          window.parent.__smecCall(n, JSON.stringify(Array.prototype.slice.call(arguments)),
+            function (j) { if (s) s(j === undefined || j === null ? j : JSON.parse(j), u); },
+            function (m) { if (f) f(new Error(m), u); });
+        };
+      } });
+    }
+    window.google = { script: { get run() { return mk(); } } };
+  }
+  function show(html) {
+    var inject = '<script>(' + bridge.toString() + ')();<\/script>';
+    html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (m) { return m + inject; }) : inject + html;
+    var f = document.createElement('iframe');
+    f.id = 'smecFrame';
+    f.setAttribute('allow', 'clipboard-write');
+    f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#f3f5f9';
+    f.srcdoc = html;
+    if (frame) frame.remove();
+    Array.prototype.forEach.call(document.body.children, function (c) { if (c.tagName !== 'SCRIPT') c.style.display = 'none'; });
+    document.body.style.overflow = 'hidden';
+    document.body.appendChild(f);
+    frame = f;
+    window.__smecReplaced = true;   // hentikan cek sesi milik dokumen awal
+    f.onload = function () { f.contentWindow.focus(); };
+  }
+  function message(text, url) {
+    var old = document.getElementById('smecMsg'); if (old) old.remove();
+    if (!text) return;
+    var box = document.createElement('div');
+    box.id = 'smecMsg'; box.setAttribute('role', 'status');
+    box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0f2a4d;color:#fff;padding:10px 18px;border-radius:8px;font:600 14px sans-serif';
+    box.textContent = text;
+    if (url) { var a = document.createElement('a'); a.href = url.split('?')[0]; a.target = '_top'; a.textContent = ' Muat ulang aplikasi'; a.style.color = '#9fd0ff'; box.appendChild(a); }
+    document.body.appendChild(box);
+  }
+  window.smecGo = function (url) {
+    var params = {}, mine = ++seq;
+    new URL(url).searchParams.forEach(function (v, k) { params[k] = v; });
+    message('Memuat…');
+    if (params.action === 'logout') { try { sessionStorage.removeItem('SMEC_LAST_PAGE'); } catch (e) {} }
+    // ingat menu terakhir (per tab) agar refresh kembali ke sana; izin tetap diperiksa server
+    if (params.page && params.page !== 'rm_print' && params.page !== 'login' && !params.action) {
+      try { sessionStorage.setItem('SMEC_LAST_PAGE', params.page); } catch (e) {}
+    }
+    google.script.run
+      .withSuccessHandler(function (html) { if (mine !== seq) return; message(''); show(html); })
+      .withFailureHandler((function () {
+        var f = function () { if (mine === seq) message('Halaman gagal dimuat.', url); };
+        return window.SMEC && SMEC.wrapFail ? SMEC.wrapFail(f, 'smecRenderPage') : f;
+      })())
+      .smecRenderPage(params);
+  };
+})();
+</script>
+
+  <!-- =====================================================================
+     SMEC DESIGN SYSTEM  (css.html)
+     Dipakai bersama oleh: login, register, dashboard (+ semua modul halaman).
+     Dasar: Bootstrap 4.6 (dipertahankan agar semua markup/JS lama tetap jalan)
+     + lapisan tema SMEC + polyfill kelas Bootstrap 5 yang dipakai modul lama.
+     ===================================================================== -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<link
+  href="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/css/bootstrap.min.css"
+  rel="stylesheet">
+
+<style>
+/* =====================================================================
+   1. TOKENS
+   ===================================================================== */
+:root{
+  --smec-red:#E51E26;
+  --smec-red-dark:#C9151C;
+  --primary:#0d6efd;      /* warna utama aplikasi */
+  --primary-dark:#0a58ca;
+  --smec-blue:var(--primary);          /* alias lama: semua aturan lama otomatis ikut warna utama */
+  --smec-blue-dark:var(--primary-dark);
+  --smec-navy:#174A7E;
+  --smec-yellow:#F8E52B;
+
+  --bg:#f4f6f9;
+  --surface:#FFFFFF;
+  --surface-2:#F8FAFD;
+  --border:#E3EAF2;
+  --border-strong:#CFD9E6;
+  --text:#24364B;
+  --text-2:#718096;
+
+  --blue-50:#E7F1FF;
+  --blue-100:#CFE2FF;
+  --red-50:#FDECEC;
+  --green:#16A34A;  --green-50:#E7F6EC;  --green-700:#12783A;
+  --amber:#F59E0B;  --amber-50:#FEF3DC;  --amber-700:#9A5B00;
+  --sky:#0EA5E9;    --sky-50:#E3F4FD;    --sky-700:#0A6C9B;
+
+  --r-sm:8px; --r-md:10px; --r-lg:14px; --r-xl:18px;
+  --shadow-sm:0 1px 2px rgba(23,74,126,.06);
+  --shadow-md:0 4px 14px rgba(23,74,126,.08);
+  --shadow-lg:0 18px 48px rgba(15,42,71,.22);
+  --ease:cubic-bezier(.2,.7,.2,1);
+
+  --sb-w:272px; --sb-w-collapsed:76px; --topbar-h:64px;
+  --font:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+}
+
+/* =====================================================================
+   2. BASE
+   ===================================================================== */
+html{ -webkit-text-size-adjust:100%; }
+html,body{ min-height:100%; }
+body{
+  margin:0;
+  font-family:var(--font);
+  font-size:14px;
+  line-height:1.5;
+  color:var(--text);
+  background:var(--bg);
+  overflow-x:hidden;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4,h5,h6{ color:var(--text); font-weight:700; letter-spacing:-.01em; }
+h4{ font-size:20px; } h5{ font-size:16px; } h6{ font-size:14px; }
+a{ color:var(--smec-blue); }
+a:hover{ color:var(--smec-blue-dark); }
+.text-muted{ color:var(--text-2)!important; }
+hr{ border-top-color:var(--border); }
+::selection{ background:var(--blue-100); }
+*{ scrollbar-width:thin; scrollbar-color:#C5D2E1 transparent; }
+::-webkit-scrollbar{ width:8px; height:8px; }
+::-webkit-scrollbar-thumb{ background:#C5D2E1; border-radius:8px; }
+::-webkit-scrollbar-track{ background:transparent; }
+svg.icon{ width:18px; height:18px; flex:0 0 auto; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+svg.icon.icon-sm{ width:16px; height:16px; }
+:focus-visible{ outline:2px solid var(--smec-blue); outline-offset:2px; }
+
+/* =====================================================================
+   3. APP SHELL  (dashboard.html + sidebar.html + header.html)
+   ===================================================================== */
+#wrapper{ display:flex; min-height:100vh; }
+#content-wrapper{ flex:1 1 auto; min-width:0; width:auto; background:var(--bg); display:flex; flex-direction:column; }
+
+/* ---------- Sidebar ---------- */
+#sidebar{
+  width:var(--sb-w); min-width:var(--sb-w); flex:0 0 var(--sb-w);
+  position:sticky; top:0; height:100vh; align-self:flex-start;
+  display:flex; flex-direction:column;
+  background:var(--surface); color:var(--text);
+  border-right:1px solid var(--border);
+  z-index:1040;
+  transition:width .25s var(--ease), min-width .25s var(--ease), flex-basis .25s var(--ease), transform .25s var(--ease);
+}
+.sb-brand{
+  display:flex; align-items:center; gap:12px;
+  height:var(--topbar-h); padding:0 18px; flex:0 0 auto;
+  border-bottom:1px solid var(--border); overflow:hidden; white-space:nowrap;
+}
+.sb-brand img{ height:34px; width:auto; max-width:92px; object-fit:contain; flex:0 0 auto; }
+.sb-brand-text{ min-width:0; line-height:1.2; }
+.sb-brand-title{ font-weight:700; font-size:14px; color:var(--smec-navy); letter-spacing:-.01em; }
+.sb-brand-sub{ font-size:11px; color:var(--text-2); font-weight:500; }
+.sb-scroll{ flex:1 1 auto; overflow-y:auto; overflow-x:hidden; padding:14px 12px; }
+.sb-section{ font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:#9AA8BA; padding:10px 12px 6px; white-space:nowrap; }
+#sidebar .nav{ flex-direction:column; flex-wrap:nowrap; }
+#sidebar .nav-item{ list-style:none; margin-bottom:2px; }
+#sidebar ul{ margin:0; padding:0; }
+#sidebar .nav-link{
+  position:relative; display:flex; align-items:center; gap:12px;
+  padding:10px 12px; border-radius:var(--r-md);
+  color:#4A5D75; font-weight:500; font-size:13.5px; cursor:pointer; user-select:none;
+  white-space:nowrap; text-decoration:none;
+  transition:background .15s, color .15s;
+}
+#sidebar button.nav-link{ width:100%; background:transparent; border:0; text-align:left; font-family:inherit; line-height:1.3; }
+#sidebar .nav-link:hover{ background:var(--surface-2); color:var(--smec-navy); }
+#sidebar .nav-link .nav-label{ flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; }
+#sidebar .nav-link .chev{ margin-left:auto; width:16px; height:16px; transition:transform .2s var(--ease); color:#9AA8BA; }
+#sidebar .nav-item.open > .nav-link .chev{ transform:rotate(180deg); }
+#sidebar .nav-link.active{ background:var(--blue-50); color:var(--smec-blue); font-weight:600; }
+#sidebar .nav-link.active::before{
+  content:""; position:absolute; left:-12px; top:8px; bottom:8px; width:4px;
+  background:var(--smec-blue); border-radius:0 4px 4px 0;
+}
+#sidebar .nav-group.has-active > .nav-link{ color:var(--smec-navy); font-weight:600; }
+.sub-nav{ max-height:0; overflow:hidden; transition:max-height .28s var(--ease); margin-left:20px!important; border-left:1px solid var(--border); padding-left:8px!important; }
+.sub-nav.open{ max-height:520px; }
+.sub-nav .nav-link{ padding:8px 12px; font-size:13px; white-space:normal; line-height:1.3; }
+.sub-nav .nav-link .nav-label{ overflow:visible; text-overflow:clip; }
+.sub-nav .nav-link.active::before{ left:-9px; top:9px; bottom:9px; }
+.sb-footer{ flex:0 0 auto; padding:12px; border-top:1px solid var(--border); }
+
+/* collapsed (desktop): class "toggled" = ikon saja */
+@media (min-width:992px){
+  #wrapper.toggled #sidebar{ width:var(--sb-w-collapsed); min-width:var(--sb-w-collapsed); flex-basis:var(--sb-w-collapsed); }
+  #wrapper.toggled .sb-brand{ padding:0; justify-content:center; }
+  #wrapper.toggled .sb-brand img{ display:none; }
+  #wrapper.toggled .sb-brand-text{ display:none; }
+  #wrapper.toggled .sb-brand .sb-mark{ display:flex; }
+  #wrapper.toggled .sb-section,
+  #wrapper.toggled .nav-label,
+  #wrapper.toggled .chev{ display:none; }
+  #wrapper.toggled #sidebar .nav-link{ justify-content:center; padding:11px 0; }
+  #wrapper.toggled .sub-nav{ max-height:0!important; border:0; }
+  #wrapper.toggled #sidebar .nav-link.active::before{ left:-12px; }
+  #wrapper.toggled #sidebar .nav-link[data-tip]:hover::after{
+    content:attr(data-tip); position:absolute; left:calc(100% + 14px); top:50%; transform:translateY(-50%);
+    background:var(--smec-navy); color:#fff; font-size:12px; font-weight:500; padding:5px 10px; border-radius:6px;
+    white-space:nowrap; box-shadow:var(--shadow-md); pointer-events:none; z-index:5;
+  }
+  #wrapper.toggled .sb-scroll{ overflow:visible; }
+}
+.sb-mark{ display:none; width:34px; height:34px; border-radius:10px; background:var(--blue-50); color:var(--smec-blue); align-items:center; justify-content:center; font-weight:700; }
+
+/* drawer (mobile/tablet): class "toggled" = drawer terbuka */
+#sidebarBackdrop{ display:none; }
+@media (max-width:991.98px){
+  #sidebar{ position:fixed; left:0; top:0; bottom:0; width:min(84vw,300px); min-width:0; flex-basis:auto; transform:translateX(-102%); box-shadow:none; }
+  #wrapper.toggled #sidebar{ transform:none; box-shadow:var(--shadow-lg); }
+  #sidebarBackdrop{ display:block; position:fixed; inset:0; background:rgba(15,42,71,.45); z-index:1035; opacity:0; visibility:hidden; transition:opacity .25s, visibility .25s; }
+  #wrapper.toggled #sidebarBackdrop{ opacity:1; visibility:visible; }
+  #content-wrapper{ width:100%; }
+}
+
+/* ---------- Topbar ---------- */
+.topbar{
+  position:sticky; top:0; z-index:1020;
+  height:var(--topbar-h); min-height:var(--topbar-h);
+  background:rgba(255,255,255,.92); backdrop-filter:saturate(1.4) blur(8px);
+  border-bottom:1px solid var(--border);
+  display:flex; align-items:center; padding:0 24px;
+}
+.topbar-inner{ display:flex; align-items:center; gap:14px; width:100%; min-width:0; }
+.hamburger-btn{
+  width:40px; height:40px; flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center;
+  background:transparent; border:1px solid transparent; border-radius:var(--r-md); color:#4A5D75; cursor:pointer; padding:0;
+  transition:background .15s, color .15s;
+}
+.hamburger-btn:hover{ background:var(--surface-2); color:var(--smec-navy); }
+.topbar-title{ min-width:0; flex:1 1 auto; line-height:1.2; }
+.breadcrumb-lite{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-2); white-space:nowrap; overflow:hidden; }
+.breadcrumb-lite .sep{ opacity:.6; }
+.header-title{ font-size:17px; font-weight:700; color:var(--smec-navy); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; letter-spacing:-.01em; }
+.user-area{ display:flex; align-items:center; gap:12px; min-width:0; flex:0 0 auto; }
+.user-chip{ display:flex; align-items:center; gap:10px; min-width:0; padding:4px 12px 4px 4px; border:1px solid var(--border); border-radius:999px; background:var(--surface); }
+.user-avatar{ width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,var(--smec-blue),var(--smec-navy)); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12.5px; flex:0 0 auto; }
+.user-meta{ min-width:0; line-height:1.15; }
+.user-name{ display:block; max-width:200px; font-weight:600; font-size:13px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.user-role{ display:block; font-size:11px; color:var(--text-2); text-transform:capitalize; white-space:nowrap; }
+.btn-logout{ display:inline-flex; align-items:center; gap:8px; }
+@media (max-width:767.98px){
+  .topbar{ padding:0 12px; }
+  .user-meta{ display:none; }
+  .user-chip{ padding:3px; border:0; background:transparent; }
+  .btn-logout .lbl{ display:none; }
+  .btn-logout{ padding:0; width:40px; justify-content:center; }
+  .header-title{ font-size:16px; }
+}
+
+/* ---------- Page body ---------- */
+.page-body{ flex:1 1 auto; min-width:0; padding:20px 16px 40px; animation:pageIn .35s var(--ease) backwards; /* backwards: tidak menahan stacking context agar modal di atas backdrop */ }
+@media (min-width:768px){ .page-body{ padding:24px 28px 48px; } }
+@media (min-width:1400px){ .page-body{ padding:28px 36px 56px; } }
+@keyframes pageIn{ from{ opacity:0; transform:translateY(6px);} to{ opacity:1; transform:none;} }
+.page-body .container-fluid{ padding-left:0; padding-right:0; margin-top:0!important; }
+/* judul modul ditampilkan di topbar, sembunyikan duplikat */
+.page-body > h4:first-of-type,
+.page-body > .container-fluid > h4:first-of-type{ display:none; }
+.page-body > p.text-muted,
+.page-body > .container-fluid > p.text-muted{ margin:-4px 0 18px; font-size:13.5px; max-width:70ch; }
+
+/* =====================================================================
+   4. KOMPONEN
+   ===================================================================== */
+/* ---------- Card ---------- */
+.card{ background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-sm); }
+.card-body{ padding:18px 20px; }
+.card-header{ background:var(--surface); border-bottom:1px solid var(--border); padding:14px 20px; font-weight:600; }
+
+.toolbar-card .row{ margin-bottom:0!important; align-items:flex-end; row-gap:12px; }
+.toolbar-card .row > [class*="col"]{ margin-bottom:0; }
+.toolbar-card .btn{ white-space:nowrap; }
+.page-body .d-flex.gap-1,.page-body .d-flex.gap-2,.toolbar-card .d-flex{ flex-wrap:wrap; }
+
+/* ---------- Tombol ---------- */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:40px; padding:.5rem 1.05rem; border-radius:var(--r-md);
+  font-weight:600; font-size:13.5px; line-height:1.2; letter-spacing:0;
+  border:1px solid transparent; box-shadow:none;
+  transition:background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .08s;
+}
+.btn:active:not(:disabled){ transform:translateY(1px); }
+.btn:focus,.btn.focus{ box-shadow:0 0 0 3px rgba(20,121,201,.22); }
+.btn:disabled,.btn.disabled{ opacity:.55; cursor:not-allowed; }
+.btn-sm{ min-height:32px; padding:.28rem .7rem; font-size:12.5px; border-radius:var(--r-sm); gap:6px; }
+.btn-lg{ min-height:48px; padding:.7rem 1.4rem; font-size:15px; }
+.btn-primary{ background:var(--smec-blue); border-color:var(--smec-blue); color:#fff; }
+.btn-primary:hover,.btn-primary:focus,.btn-primary:active,.btn-primary:not(:disabled):not(.disabled):active{ background:var(--smec-blue-dark)!important; border-color:var(--smec-blue-dark)!important; color:#fff; }
+.btn-secondary{ background:#fff; border-color:var(--border-strong); color:var(--smec-navy); }
+.btn-secondary:hover,.btn-secondary:focus,.btn-secondary:active,.btn-secondary:not(:disabled):not(.disabled):active{ background:var(--surface-2)!important; border-color:#B8C6D8!important; color:var(--smec-navy); }
+.btn-danger{ background:var(--smec-red); border-color:var(--smec-red); color:#fff; }
+.btn-danger:hover,.btn-danger:focus,.btn-danger:active,.btn-danger:not(:disabled):not(.disabled):active{ background:var(--smec-red-dark)!important; border-color:var(--smec-red-dark)!important; color:#fff; }
+.btn-success{ background:var(--green); border-color:var(--green); color:#fff; }
+.btn-success:hover,.btn-success:focus,.btn-success:active,.btn-success:not(:disabled):not(.disabled):active{ background:var(--green-700)!important; border-color:var(--green-700)!important; color:#fff; }
+.btn-warning{ background:var(--amber); border-color:var(--amber); color:#fff; }
+.btn-warning:hover,.btn-warning:focus,.btn-warning:active,.btn-warning:not(:disabled):not(.disabled):active{ background:#D98708!important; border-color:#D98708!important; color:#fff; }
+.btn-info{ background:var(--sky); border-color:var(--sky); color:#fff; }
+.btn-info:hover,.btn-info:focus{ background:#0B8CC7!important; border-color:#0B8CC7!important; color:#fff; }
+.btn-light{ background:var(--surface-2); border-color:var(--border); color:var(--text); }
+.btn-dark{ background:var(--smec-navy); border-color:var(--smec-navy); color:#fff; }
+.btn-outline-primary{ color:var(--smec-blue); border-color:#A9CDEB; background:#fff; }
+.btn-outline-primary:hover,.btn-outline-primary:active{ background:var(--blue-50)!important; border-color:var(--smec-blue)!important; color:var(--smec-blue-dark)!important; }
+.btn-outline-secondary{ color:var(--text); border-color:var(--border-strong); background:#fff; }
+.btn-outline-secondary:hover,.btn-outline-secondary:active,.btn-outline-secondary:not(:disabled):not(.disabled):active{ background:var(--surface-2)!important; color:var(--smec-navy)!important; border-color:#B8C6D8!important; }
+.btn-outline-danger{ color:var(--smec-red); border-color:#F3B3B6; background:#fff; }
+.btn-outline-danger:hover,.btn-outline-danger:active{ background:var(--red-50)!important; color:var(--smec-red-dark)!important; border-color:var(--smec-red)!important; }
+.btn-outline-success{ color:var(--green-700); border-color:#A7DDB9; background:#fff; }
+.btn-outline-success:hover{ background:var(--green-50)!important; color:var(--green-700)!important; border-color:var(--green)!important; }
+.btn-link{ color:var(--smec-blue); font-weight:600; }
+.btn-icon{ width:36px; height:36px; min-height:0; padding:0; border-radius:var(--r-sm); background:transparent; border:1px solid transparent; color:#4A5D75; }
+.btn-icon:hover{ background:var(--surface-2); border-color:var(--border); color:var(--smec-navy); }
+.btn .spinner{ width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .7s linear infinite; }
+@keyframes spin{ to{ transform:rotate(360deg);} }
+.btn-group > .btn{ border-radius:0; } .btn-group > .btn:first-child{ border-radius:var(--r-md) 0 0 var(--r-md);} .btn-group > .btn:last-child{ border-radius:0 var(--r-md) var(--r-md) 0; }
+td .btn + .btn{ margin-left:4px; }
+
+/* tombol close (Bootstrap 5 "btn-close" + Bootstrap 4 ".close") */
+.btn-close,.modal-header .close{
+  width:34px; height:34px; min-height:0; padding:0; margin:-6px -6px -6px auto; flex:0 0 auto;
+  display:inline-flex; align-items:center; justify-content:center; opacity:1; float:none;
+  background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23718096' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center/18px no-repeat;
+  border:0; border-radius:var(--r-sm); text-shadow:none; cursor:pointer; font-size:0; color:transparent;
+  transition:background-color .15s;
+}
+.btn.dropdown-toggle.w-100{ justify-content:space-between; }
+.btn-close:hover,.modal-header .close:hover{ background-color:var(--surface-2); opacity:1; }
+.modal-header .close span{ display:none; }
+
+/* ---------- Form ---------- */
+label{ font-weight:600; font-size:13px; color:var(--text); margin-bottom:.35rem; }
+.form-label{ display:block; margin-bottom:.35rem; font-weight:600; font-size:13px; }
+.form-check-label,.custom-control-label{ font-weight:500; }
+.form-control,.custom-select{
+  height:40px; padding:.45rem .8rem; font-size:14px; color:var(--text);
+  background-color:#fff; border:1px solid var(--border-strong); border-radius:var(--r-md);
+  transition:border-color .15s, box-shadow .15s, background-color .15s;
+}
+textarea.form-control{ height:auto; min-height:84px; }
+.form-control::placeholder{ color:#A3B0C2; }
+.form-control:focus,.custom-select:focus{ border-color:var(--smec-blue); box-shadow:0 0 0 3px rgba(20,121,201,.18); color:var(--text); background-color:#fff; }
+.form-control:disabled,.form-control[readonly]{ background-color:var(--surface-2); color:#4A5D75; }
+select.form-control,.custom-select{
+  appearance:none; -webkit-appearance:none; padding-right:2.2rem;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23718096' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right .7rem center; background-size:16px;
+}
+select.form-control[multiple]{ height:auto; background-image:none; padding-right:.8rem; }
+input[type=date].form-control,input[type=time].form-control,input[type=month].form-control{ min-width:0; }
+input[type=date]::-webkit-calendar-picker-indicator{ cursor:pointer; opacity:.6; }
+input[type=checkbox],input[type=radio]{ accent-color:var(--smec-blue); }
+.form-control.is-invalid,.was-validated .form-control:invalid{ border-color:var(--smec-red); background-image:none; }
+.form-control.is-invalid:focus{ box-shadow:0 0 0 3px rgba(229,30,38,.16); }
+.invalid-feedback{ color:var(--smec-red); font-size:12px; font-weight:500; }
+.form-text{ font-size:12px; color:var(--text-2); }
+.input-group > .form-control{ height:40px; }
+.input-group-text{ background:var(--surface-2); border-color:var(--border-strong); color:var(--text-2); border-radius:var(--r-md); }
+.row.g-2 > [class*="col"], .row.g-3 > [class*="col"]{ margin-bottom:.75rem; }
+
+/* ---------- Tabel ---------- */
+.table-responsive{
+  background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg);
+  box-shadow:var(--shadow-sm); overflow-x:auto; -webkit-overflow-scrolling:touch; margin-bottom:1rem;
+}
+.table{ margin-bottom:0; color:var(--text); background:var(--surface); }
+.table th,.table td{ padding:12px 16px; vertical-align:middle; border-top:0; border-bottom:1px solid var(--border); }
+.table-sm th,.table-sm td{ padding:10px 14px; }
+.table thead th,.table-light th,.thead-light th{
+  background:var(--surface-2)!important; color:#52667F; font-size:11.5px; font-weight:700;
+  text-transform:uppercase; letter-spacing:.05em; border-bottom:1px solid var(--border-strong); border-top:0; white-space:nowrap;
+}
+.table-bordered,.table-bordered th,.table-bordered td{ border:0; }
+.table-bordered th,.table-bordered td{ border-bottom:1px solid var(--border); }
+.table-bordered thead th{ border-bottom:1px solid var(--border-strong); }
+.table tbody tr:last-child td{ border-bottom:0; }
+.table > :not(:first-child){ border-top:0; }
+.table > thead{ border-bottom:0; }
+.table tbody tr{ transition:background-color .12s; }
+.table-striped tbody tr:nth-of-type(odd){ background:#FBFCFE; }
+.table-hover tbody tr:hover,.table tbody tr:hover{ background:#F1F7FD; }
+/* tabel yang tidak dibungkus .table-responsive tetap tampil sebagai kartu */
+.page-body > table.table,.page-body > .container-fluid > table.table{ border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-sm); overflow:hidden; border-collapse:separate; border-spacing:0; }
+.modal .table-responsive{ box-shadow:none; border-radius:var(--r-md); margin-bottom:.75rem; }
+/* empty & loading state (diberi class oleh skrip shell) */
+td.is-loading,td.is-empty{ text-align:center!important; padding:36px 16px!important; color:var(--text-2)!important; font-weight:500; }
+td.is-loading::before{ content:""; display:block; width:22px; height:22px; margin:0 auto 10px; border:3px solid var(--blue-100); border-top-color:var(--smec-blue); border-radius:50%; animation:spin .8s linear infinite; }
+td.is-empty::before{ content:""; display:block; width:36px; height:36px; margin:0 auto 8px; opacity:.55;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23718096' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='22 12 16 12 14 15 10 15 8 12 2 12'/%3E%3Cpath d='M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z'/%3E%3C/svg%3E") center/contain no-repeat; }
+
+/* ---------- Badge & status ---------- */
+.badge{ display:inline-flex; align-items:center; gap:4px; padding:.32em .7em; border-radius:999px; font-size:11.5px; font-weight:600; letter-spacing:.01em; line-height:1.2; }
+.badge-primary,.badge.bg-primary{ background:var(--blue-50)!important; color:var(--smec-blue-dark)!important; }
+.badge-success,.badge.bg-success{ background:var(--green-50)!important; color:var(--green-700)!important; }
+.badge-danger,.badge.bg-danger{ background:var(--red-50)!important; color:var(--smec-red-dark)!important; }
+.badge-warning,.badge.bg-warning{ background:var(--amber-50)!important; color:var(--amber-700)!important; }
+.badge-info,.badge.bg-info{ background:var(--sky-50)!important; color:var(--sky-700)!important; }
+.badge-secondary,.badge.bg-secondary,.badge-light{ background:#EDF1F6!important; color:#52667F!important; }
+.bg-success{ background-color:var(--green)!important; } .bg-danger{ background-color:var(--smec-red)!important; }
+.bg-primary{ background-color:var(--smec-blue)!important; } .bg-warning{ background-color:var(--amber)!important; }
+.bg-info{ background-color:var(--sky)!important; } .bg-secondary{ background-color:#718096!important; }
+
+/* ---------- Alert ---------- */
+.alert{ border:1px solid transparent; border-radius:var(--r-md); padding:12px 16px; font-size:13.5px; }
+.alert-info{ background:var(--sky-50); border-color:#BFE5F8; color:#0A5073; }
+.alert-success{ background:var(--green-50); border-color:#BFE6CC; color:#0F5F2D; }
+.alert-warning{ background:var(--amber-50); border-color:#F9DDA6; color:#7A4800; }
+.alert-danger{ background:var(--red-50); border-color:#F6BDC0; color:#8E1015; }
+.alert-secondary{ background:#EEF2F7; border-color:var(--border); color:#3F536B; }
+
+/* ---------- Tabs ---------- */
+.nav-tabs{ border-bottom:0; gap:6px; margin-bottom:4px; flex-wrap:wrap; }
+.nav-tabs .nav-link{
+  border:1px solid var(--border); border-radius:999px; background:#fff; color:#52667F; font-weight:600; font-size:13.5px;
+  padding:8px 16px; margin:0; transition:background .15s, color .15s, border-color .15s;
+}
+.nav-tabs .nav-link:hover{ background:var(--surface-2); color:var(--smec-navy); border-color:var(--border-strong); }
+.nav-tabs .nav-link.active{ background:var(--smec-blue); border-color:var(--smec-blue); color:#fff; }
+
+/* ---------- Dropdown ---------- */
+.dropdown-menu{ border:1px solid var(--border); border-radius:var(--r-md); box-shadow:var(--shadow-md); padding:6px; animation:menuIn .16s var(--ease); }
+@keyframes menuIn{ from{ opacity:0; transform:translateY(-4px);} to{ opacity:1; transform:none;} }
+.dropdown-item{ border-radius:6px; padding:8px 10px; font-size:13.5px; }
+.dropdown-item:hover,.dropdown-item:focus{ background:var(--blue-50); color:var(--smec-navy); }
+.dropdown-toggle::after{ margin-left:.5em; }
+
+/* ---------- Modal ---------- */
+.modal-backdrop{ background:#0F2A47; }
+.modal-backdrop.show{ opacity:.5; }
+.modal.fade .modal-dialog{ transform:translateY(18px) scale(.98); transition:transform .25s var(--ease); }
+.modal.show .modal-dialog{ transform:none; }
+.modal-content{ border:0; border-radius:var(--r-xl); box-shadow:var(--shadow-lg); overflow:hidden; }
+.modal-header{ align-items:center; padding:16px 22px; border-bottom:1px solid var(--border); background:var(--surface); }
+.modal-title{ font-size:16px; font-weight:700; color:var(--smec-navy); }
+.modal-body{ padding:20px 22px; max-height:calc(100vh - 12rem); overflow-y:auto; }
+.modal-footer{ padding:14px 22px; border-top:1px solid var(--border); background:var(--surface-2); gap:8px; flex-wrap:wrap; }
+.modal-footer > *{ margin:0; }
+.modal-footer.justify-content-between{ gap:8px; }
+@media (max-width:575.98px){
+  .modal-dialog{ margin:.6rem; max-width:none; }
+  .modal-dialog-centered{ min-height:calc(100% - 1.2rem); }
+  .modal-body{ padding:16px; max-height:calc(100vh - 10rem); }
+  .modal-header,.modal-footer{ padding:12px 16px; }
+  .modal-footer .btn{ flex:1 1 auto; }
+}
+
+/* ---------- Utilitas Bootstrap 5 yang dipakai modul lama ---------- */
+.d-grid{ display:grid!important; }
+.gap-1{ gap:.25rem!important; } .gap-2{ gap:.5rem!important; } .gap-3{ gap:1rem!important; }
+.text-start{ text-align:left!important; } .text-end{ text-align:right!important; }
+.fw-bold{ font-weight:700!important; } .fw-semibold{ font-weight:600!important; }
+.ms-1{ margin-left:.25rem!important; } .ms-2{ margin-left:.5rem!important; } .ms-3{ margin-left:1rem!important; } .ms-auto{ margin-left:auto!important; }
+.me-1{ margin-right:.25rem!important; } .me-2{ margin-right:.5rem!important; } .me-3{ margin-right:1rem!important; }
+.ps-2{ padding-left:.5rem!important; } .pe-2{ padding-right:.5rem!important; }
+.float-end{ float:right!important; } .float-start{ float:left!important; }
+.visually-hidden{ position:absolute!important; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+
+/* ---------- Pagination (modul lama) ---------- */
+.modal-pagination{ display:flex; justify-content:center; align-items:center; gap:12px; margin-top:14px; padding-top:12px; border-top:1px solid var(--border); flex-wrap:wrap; }
+.btn-page{ min-width:90px; padding:7px 14px; border-radius:var(--r-md); border:1px solid var(--border-strong); background:#fff; font-weight:600; font-size:13px; cursor:pointer; transition:.15s; color:var(--smec-navy)!important; }
+.btn-page:hover{ background:var(--surface-2); }
+.btn-page:disabled{ opacity:.45; cursor:not-allowed; }
+.btn-prev{ background:#fff; } .btn-next{ background:var(--blue-50); border-color:#A9CDEB; }
+.page-info{ font-size:13px; font-weight:600; color:var(--text-2); }
+#home_pagination{ flex-wrap:wrap; }
+#home_pagination .btn{ min-width:34px; }
+
+/* ---------- Toast ---------- */
+#smecToasts{ position:fixed; z-index:2000; top:16px; right:16px; display:flex; flex-direction:column; gap:10px; width:min(380px,calc(100vw - 32px)); pointer-events:none; }
+.smec-toast{
+  pointer-events:auto; display:flex; align-items:flex-start; gap:12px; padding:13px 14px; background:#fff;
+  border:1px solid var(--border); border-left:4px solid var(--smec-blue); border-radius:var(--r-md); box-shadow:var(--shadow-lg);
+  animation:toastIn .28s var(--ease) both; font-size:13.5px; color:var(--text);
+}
+.smec-toast.out{ animation:toastOut .2s ease-in both; }
+.smec-toast .t-ico{ margin-top:1px; color:var(--smec-blue); }
+.smec-toast .t-msg{ flex:1 1 auto; white-space:pre-line; word-break:break-word; font-weight:500; }
+.smec-toast .t-x{ background:none; border:0; padding:2px; color:#9AA8BA; cursor:pointer; line-height:0; border-radius:4px; }
+.smec-toast .t-x:hover{ color:var(--text); background:var(--surface-2); }
+.smec-toast.success{ border-left-color:var(--green); } .smec-toast.success .t-ico{ color:var(--green); }
+.smec-toast.error{ border-left-color:var(--smec-red); } .smec-toast.error .t-ico{ color:var(--smec-red); }
+.smec-toast.warning{ border-left-color:var(--amber); } .smec-toast.warning .t-ico{ color:var(--amber); }
+@keyframes toastIn{ from{ opacity:0; transform:translateX(24px);} to{ opacity:1; transform:none;} }
+@keyframes toastOut{ to{ opacity:0; transform:translateX(24px);} }
+@media (max-width:575.98px){ #smecToasts{ top:auto; bottom:12px; right:12px; left:12px; width:auto; } }
+
+/* ---------- Dialog konfirmasi ---------- */
+.smec-dialog-backdrop{ position:fixed; inset:0; z-index:2100; background:rgba(15,42,71,.5); display:flex; align-items:center; justify-content:center; padding:16px; animation:fadeIn .18s ease both; }
+.smec-dialog{ width:min(420px,100%); background:#fff; border-radius:var(--r-xl); box-shadow:var(--shadow-lg); padding:24px; animation:dlgIn .24s var(--ease) both; }
+.smec-dialog .d-ico{ width:44px; height:44px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:var(--blue-50); color:var(--smec-blue); margin-bottom:14px; }
+.smec-dialog.danger .d-ico{ background:var(--red-50); color:var(--smec-red); }
+.smec-dialog h5{ margin:0 0 6px; font-size:17px; }
+.smec-dialog p{ margin:0 0 20px; color:var(--text-2); white-space:pre-line; word-break:break-word; }
+.smec-dialog .d-actions{ display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; }
+@keyframes fadeIn{ from{ opacity:0;} to{ opacity:1;} }
+@keyframes dlgIn{ from{ opacity:0; transform:translateY(12px) scale(.97);} to{ opacity:1; transform:none;} }
+
+/* ---------- KPI cards (dashboard) ---------- */
+.kpi-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(148px,1fr)); gap:14px; margin-bottom:18px; }
+.kpi-card{ position:relative; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px 18px; box-shadow:var(--shadow-sm); overflow:hidden; transition:box-shadow .2s, transform .2s; }
+.kpi-card:hover{ box-shadow:var(--shadow-md); transform:translateY(-1px); }
+.kpi-card::after{ content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--kpi,var(--smec-blue)); }
+.kpi-top{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.kpi-label{ font-size:12px; font-weight:600; color:var(--text-2); text-transform:uppercase; letter-spacing:.05em; }
+.kpi-ico{ width:34px; height:34px; border-radius:10px; display:flex; align-items:center; justify-content:center; background:var(--kpi-bg,var(--blue-50)); color:var(--kpi,var(--smec-blue)); }
+.kpi-value{ font-size:28px; font-weight:700; line-height:1.1; margin-top:10px; color:var(--text); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.kpi-note{ font-size:12px; color:var(--text-2); margin-top:4px; }
+.kpi-total{ --kpi:var(--smec-navy); --kpi-bg:#E6EDF6; }
+.kpi-menunggu{ --kpi:var(--amber); --kpi-bg:var(--amber-50); }
+.kpi-terjadwal{ --kpi:var(--sky); --kpi-bg:var(--sky-50); }
+.kpi-ready{ --kpi:var(--smec-blue); --kpi-bg:var(--blue-50); }
+.kpi-done{ --kpi:var(--green); --kpi-bg:var(--green-50); }
+.kpi-cancel{ --kpi:var(--smec-red); --kpi-bg:var(--red-50); }
+
+/* ---------- Print ---------- */
+@media print{
+  #sidebar,.topbar,#sidebarBackdrop,#smecToasts,.no-print,.toolbar-card{ display:none!important; }
+  body,#content-wrapper{ background:#fff!important; }
+  .page-body{ padding:0!important; animation:none; }
+  .table-responsive,.card{ box-shadow:none!important; }
+}
+
+/* =====================================================================
+   4b. BADGE STATUS (satu warna per status di seluruh aplikasi)
+   READY/SELESAI/DONE/FINAL = hijau | MENUNGGU = kuning-oranye | CANCEL/BATAL/TUTUP = merah
+   DRAFT = abu-abu | TERJADWAL = biru muda | CUTI = ungu
+   ===================================================================== */
+.st{ display:inline-block; padding:.3em .75em; border-radius:999px; font-size:12px; font-weight:600; line-height:1.3; white-space:nowrap; text-transform:uppercase; letter-spacing:.02em; background:#EDF1F6; color:#52667F; }
+.st-ready,.st-selesai,.st-done,.st-final,.st-aktif,.st-disetujui{ background:var(--green-50); color:var(--green-700); }
+.st-menunggu,.st-pending{ background:var(--amber-50); color:var(--amber-700); }
+.st-cancel,.st-batal,.st-tutup,.st-ditolak,.st-dibatalkan{ background:var(--red-50); color:var(--smec-red-dark); }
+.st-draft{ background:#EDF1F6; color:#52667F; }
+.st-terjadwal{ background:var(--sky-50); color:var(--sky-700); }
+.st-cuti{ background:#F1E8FD; color:#6B34B3; }
+
+/* =====================================================================
+   5. HALAMAN AUTH (login & register)
+   ===================================================================== */
+body.auth-body{ background:var(--bg); }
+.auth-shell{ min-height:100vh; display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); }
+.auth-brand{
+  position:relative; overflow:hidden; color:#fff; padding:48px 56px; display:flex; flex-direction:column; justify-content:space-between;
+  background:linear-gradient(155deg,#1B5C9E 0%,#174A7E 55%,#123A63 100%);
+}
+.auth-brand::before,.auth-brand::after{ content:""; position:absolute; border-radius:50%; pointer-events:none; }
+.auth-brand::before{ width:520px; height:520px; right:-200px; top:-220px; border:70px solid rgba(255,255,255,.07); }
+.auth-brand::after{ width:300px; height:300px; left:-110px; bottom:-120px; background:rgba(229,30,38,.18); }
+.auth-logo-tile{ position:relative; z-index:1; align-self:flex-start; background:#fff; border-radius:var(--r-lg); padding:12px 18px; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+.auth-logo-tile img{ display:block; height:44px; width:auto; max-width:160px; object-fit:contain; }
+.auth-hero{ position:relative; z-index:1; max-width:460px; }
+.auth-hero h1{ color:#fff; font-size:34px; line-height:1.15; font-weight:700; letter-spacing:-.02em; margin:0 0 14px; }
+.auth-hero p{ color:rgba(255,255,255,.82); font-size:15px; margin:0; }
+.auth-accent{ display:inline-block; width:46px; height:5px; border-radius:5px; background:var(--smec-yellow); margin-bottom:18px; }
+.auth-foot{ position:relative; z-index:1; font-size:12.5px; color:rgba(255,255,255,.7); }
+.auth-panel{ display:flex; align-items:center; justify-content:center; padding:32px 20px; }
+.auth-card{ width:100%; max-width:410px; background:#fff; border:1px solid var(--border); border-radius:var(--r-xl); padding:34px 32px; box-shadow:var(--shadow-md); }
+.auth-card .auth-mobile-logo{ display:none; height:40px; width:auto; margin-bottom:18px; }
+.auth-card h2{ font-size:22px; margin:0 0 4px; color:var(--smec-navy); }
+.auth-card .auth-sub{ color:var(--text-2); margin:0 0 22px; font-size:13.5px; }
+.auth-field{ margin-bottom:14px; }
+.auth-field label{ display:block; }
+.auth-card .form-control{ height:44px; }
+.auth-card .btn-block-lg{ width:100%; min-height:46px; font-size:14.5px; margin-top:6px; }
+.auth-link{ display:block; text-align:center; margin-top:18px; font-weight:600; font-size:13.5px; cursor:pointer; color:var(--smec-blue); text-decoration:none; }
+.auth-link:hover{ text-decoration:underline; }
+.auth-device{ margin-top:18px; padding-top:14px; border-top:1px dashed var(--border); font-size:11px; color:#9AA8BA; word-break:break-all; text-align:center; }
+@media (max-width:991.98px){
+  .auth-shell{ grid-template-columns:1fr; }
+  .auth-brand{ display:none; }
+  .auth-card .auth-mobile-logo{ display:block; }
+  .auth-panel{ min-height:100vh; background:linear-gradient(180deg,#EAF3FB 0,var(--bg) 280px); }
+}
+@media (max-width:420px){ .auth-card{ padding:26px 20px; } }
+
+/* password field + eye icon (dipertahankan dari versi lama) */
+.pw-wrap{ position:relative; width:100%; }
+.pw-wrap input{ width:100%; box-sizing:border-box; padding-right:46px; }
+.pw-toggle{ position:absolute; right:8px; top:50%; transform:translateY(-50%); width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:none; background:transparent; cursor:pointer; padding:0; color:#718096; border-radius:8px; transition:background .15s, color .15s; }
+.pw-toggle:hover{ background:var(--surface-2); color:var(--smec-navy); }
+.pw-toggle:focus{ outline:none; box-shadow:none; }
+.pw-toggle svg{ width:18px; height:18px; display:block; }
+</style>
+
+<!-- jQuery -->
+<script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+/* =====================================================================
+   SMEC UI RUNTIME: toast, dialog konfirmasi, kompatibilitas bootstrap.Modal
+   (hanya lapisan tampilan; tidak menyentuh backend / google.script.run)
+   ===================================================================== */
+(function(){
+  var ICONS = {
+    success:'<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
+    error:'<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>',
+    warning:'<svg class="icon" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+    info:'<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+    x:'<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>'
+  };
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+  function guessType(msg){
+    var m = String(msg||'').toLowerCase();
+    if (/gagal|error|salah|ditolak|tidak ditemukan|tidak dapat|tidak bisa|exception|failed/.test(m)) return 'error';
+    if (/wajib|harus|pilih |belum|tidak boleh|minimal|maksimal|penuh|tidak valid|lengkapi|isi /.test(m)) return 'warning';
+    if (/berhasil|sukses|disimpan|dihapus|ditambah|diperbarui|diupdate|dibatalkan|tersimpan|success/.test(m)) return 'success';
+    return 'info';
+  }
+
+  function container(){
+    var c = document.getElementById('smecToasts');
+    if (!c){ c = document.createElement('div'); c.id = 'smecToasts'; c.setAttribute('aria-live','polite'); document.body.appendChild(c); }
+    return c;
+  }
+
+  function toast(msg, type, ms){
+    type = type || guessType(msg);
+    var el = document.createElement('div');
+    el.className = 'smec-toast ' + type;
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    el.innerHTML = '<span class="t-ico">' + (ICONS[type]||ICONS.info) + '</span>' +
+                   '<div class="t-msg">' + esc(msg) + '</div>' +
+                   '<button type="button" class="t-x" aria-label="Tutup">' + ICONS.x + '</button>';
+    function close(){ if (el._gone) return; el._gone = true; el.classList.add('out'); setTimeout(function(){ el.remove(); }, 200); }
+    el.querySelector('.t-x').onclick = close;
+    container().appendChild(el);
+    var life = ms || (type === 'error' ? 7000 : 4200);
+    setTimeout(close, life);
+    return el;
+  }
+
+  function confirmDialog(message, opts){
+    opts = opts || {};
+    return new Promise(function(resolve){
+      var bd = document.createElement('div');
+      bd.className = 'smec-dialog-backdrop';
+      var danger = opts.danger !== false;
+      bd.innerHTML =
+        '<div class="smec-dialog' + (danger ? ' danger' : '') + '" role="alertdialog" aria-modal="true">' +
+          '<div class="d-ico">' + (danger ? ICONS.warning : ICONS.info) + '</div>' +
+          '<h5>' + esc(opts.title || 'Konfirmasi') + '</h5>' +
+          '<p>' + esc(message) + '</p>' +
+          '<div class="d-actions">' +
+            '<button type="button" class="btn btn-secondary" data-r="0">' + esc(opts.cancelText || 'Batal') + '</button>' +
+            '<button type="button" class="btn ' + (danger ? 'btn-danger' : 'btn-primary') + '" data-r="1">' + esc(opts.okText || 'Ya, lanjutkan') + '</button>' +
+          '</div>' +
+        '</div>';
+      function done(v){ document.removeEventListener('keydown', onKey, true); bd.remove(); resolve(v); }
+      function onKey(e){ if (e.key === 'Escape'){ e.stopPropagation(); done(false); } }
+      bd.addEventListener('click', function(e){
+        if (e.target === bd) return done(false);
+        var b = e.target.closest('[data-r]'); if (b) done(b.getAttribute('data-r') === '1');
+      });
+      document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(bd);
+      var ok = bd.querySelector('[data-r="1"]'); if (ok) ok.focus();
+    });
+  }
+
+  window.SMEC = window.SMEC || {};
+  window.SMEC.toast = toast;
+  window.SMEC.confirm = confirmDialog;
+
+  /* Handler kegagalan standar untuk google.script.run.
+     Pakai: google.script.run.withSuccessHandler(...).withFailureHandler(SMEC.failHandler('namaProses', opsionalCallback)).fn(...)
+     - menampilkan toast error (teks di-escape), mencatat ke console, lalu memanggil callback
+       (mis. untuk mengaktifkan kembali tombol / menghentikan indikator loading). */
+  window.SMEC.failHandler = function(ctx, after){
+    return function(err){
+      var msg = (err && err.message) ? err.message : String(err || 'Kesalahan server tidak diketahui.');
+      msg = msg.replace(/^Error:\s*/, '');
+      toast('Gagal' + (ctx ? ' (' + ctx + ')' : '') + ': ' + msg, 'error');
+      try { console.error('google.script.run gagal', ctx, err); } catch (e) {}
+      window.SMEC.reportError({ fungsi: ctx || '', message: msg, stack: err && err.stack, action: 'RUN_FAILURE' });
+      if (typeof after === 'function') { try { after(err); } catch (e2) { console.error(e2); } }
+    };
+  };
+
+  /* ---- Pelaporan error ke ERROR_LOG (bersama untuk semua modul) ----
+     SMEC.reportError({modul, fungsi, action, message, stack, level}) -> server EL_clientLog (wajib sesi valid, dibatasi laju).
+     Tidak pernah mengirim password/token/isi form; teks dipotong di sini dan di-mask lagi di server.
+     Maks 5 laporan per pemuatan halaman dan tidak mengulang pesan yang sama (anti-banjir). Kegagalan melapor hanya ke console. */
+  var ELC = { count: 0, seen: {}, run: (window.google && google.script) ? google.script.run : null };
+  window.SMEC.reportError = function(info){
+    try {
+      info = info || {};
+      var token = window.DEVICE_TOKEN_URL || '';
+      if (!token || !ELC.run || ELC.count >= 5) return;
+      var msg = String(info.message == null ? '' : info.message).replace(/^Error:\s*/, '').slice(0, 300);
+      var key = String(info.fungsi || '') + '|' + msg.slice(0, 60);
+      if (ELC.seen[key]) return;
+      ELC.seen[key] = 1; ELC.count++;
+      var page = (typeof PAGE !== 'undefined') ? PAGE : '';
+      ELC.run.withFailureHandler(function(e){ try { console.warn('Gagal mengirim log error', e && e.message); } catch (x) {} })
+        .EL_clientLog({ modul: info.modul || String(page).toUpperCase(), halaman: page, fungsi: info.fungsi || '', action: info.action || 'RUN_FAILURE',
+          message: msg, stack: String(info.stack || '').slice(0, 800), level: info.level || 'ERROR', browser: String(navigator.userAgent || '').slice(0, 120) }, token);
+    } catch (e) { try { console.warn('SMEC.reportError gagal', e); } catch (x) {} }
+  };
+  /* Bungkus failure handler: laporkan lalu teruskan ke handler asli (perilaku UI lama tidak berubah). */
+  window.SMEC.wrapFail = function(fn, ctx){
+    return function(err){
+      try { window.SMEC.reportError({ fungsi: ctx || '', message: (err && err.message) ? err.message : String(err || ''), stack: err && err.stack, action: 'RUN_FAILURE' }); }
+      catch (e) { try { console.warn('wrapFail', e); } catch (x) {} }
+      if (typeof fn === 'function') return fn.apply(this, arguments);
+    };
+  };
+  window.addEventListener('error', function(ev){
+    window.SMEC.reportError({ fungsi: 'window.onerror', action: 'JS_ERROR', message: ev && ev.message, stack: ev && ev.error && ev.error.stack });
+  });
+  window.addEventListener('unhandledrejection', function(ev){
+    var r = ev && ev.reason;
+    window.SMEC.reportError({ fungsi: 'unhandledrejection', action: 'JS_PROMISE', message: (r && r.message) ? r.message : String(r || ''), stack: r && r.stack });
+  });
+
+  /* Badge status seragam. Teks di-escape; kelas warna dari 4b di atas. */
+  window.SMEC.statusBadge = function(status, label){
+    var raw = String(status == null ? '' : status).trim();
+    if (!raw) return '<span class="text-muted">-</span>';
+    var key = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return '<span class="st st-' + key + '">' + esc(label == null ? raw : label) + '</span>';
+  };
+
+  /* Pencegah klik ganda: SMEC.busy(key) -> true bila proses dengan key sama sedang berjalan.
+     Panggil SMEC.idle(key) di handler sukses DAN gagal. */
+  var BUSY = {};
+  window.SMEC.busy = function(key){ if (BUSY[key]) return true; BUSY[key] = true; return false; };
+  window.SMEC.idle = function(key){ BUSY[key] = false; };
+
+  /* alert() bawaan browser -> toast internal (non-blocking) */
+  window.alert = function(msg){
+    var text = String(msg == null ? '' : msg), type = null;
+    // pesan lama diawali emoji status -> ubah jadi jenis toast, tampilkan teks bersih
+    var m = text.match(/^\s*([❌✅⚠ℹ❗]️?)\s*/);
+    if (m){
+      type = { '❌':'error', '✅':'success', '⚠':'warning', 'ℹ':'info', '❗':'warning' }[m[1].charAt(0)] || null;
+      text = text.slice(m[0].length);
+    }
+    text = text.replace(/\s*[❌✅⚠ℹ]️?\s*(?=\n|$)/g, '');
+    toast(text, type || undefined);
+  };
+
+  /* ---- bootstrap.Modal untuk Bootstrap 4 ----
+     Beberapa modul lama memanggil `new bootstrap.Modal(...)` (API Bootstrap 5).
+     Halaman yang memuat Bootstrap 5 sendiri akan menimpa objek ini. */
+  if (!(window.bootstrap && window.bootstrap.Modal) && window.jQuery){
+    var $ = window.jQuery;
+    function resolve(el){ return (typeof el === 'string') ? document.querySelector(el) : el; }
+    function SModal(el, opts){
+      el = resolve(el); this._el = el; this._opts = opts || {};
+      el.__smecModal = this;
+      if (!el.__smecFwd){
+        el.__smecFwd = true;
+        $(el).on('show.bs.modal shown.bs.modal hide.bs.modal hidden.bs.modal', function(e){
+          if (e.namespace !== 'bs.modal' || e.target !== el) return;
+          el.dispatchEvent(new Event(e.type + '.bs.modal'));
+        });
+      }
+    }
+    SModal.prototype.show = function(){
+      var o = this._opts;
+      $(this._el).modal({ backdrop: (o.backdrop === undefined ? true : o.backdrop), keyboard: o.keyboard !== false, show: true });
+    };
+    SModal.prototype.hide = function(){ $(this._el).modal('hide'); };
+    SModal.prototype.toggle = function(){ $(this._el).modal('toggle'); };
+    SModal.prototype.dispose = function(){ $(this._el).modal('dispose'); this._el.__smecModal = null; };
+    SModal.getInstance = function(el){ el = resolve(el); return (el && el.__smecModal) || null; };
+    SModal.getOrCreateInstance = function(el, o){ el = resolve(el); return SModal.getInstance(el) || new SModal(el, o); };
+    window.bootstrap = window.bootstrap || {};
+    window.bootstrap.Modal = SModal;
+  }
+})();
+</script>
+
+</head>
+<body>
+
+<!-- ======================================================
+     DATA DARI SERVER
+====================================================== -->
+<script>
+  // ✅ jangan deklarasi APP_URL berkali-kali
+  window.APP_URL = window.APP_URL || __SMEC_appUrl__;
+
+  const USER_NAMA = __SMEC_userNama__;
+  const USER_ROLE = __SMEC_userRole__;
+  const USER_MENU = __SMEC_userMenu__.split(',').filter(Boolean);
+  const PAGE      = __SMEC_page__;
+
+  // ✅ dt dari doGet(e)
+window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
+
+  // Q7: URL tidak lagi membawa token sesi. Setiap pindah halaman meminta KODE NAVIGASI sekali pakai (60 detik)
+  // lewat google.script.run, lalu membuka ?page=...&nc=<kode>. Token tetap hanya ada di badan permintaan.
+  function navigateWithCode(page, onFail){
+    page = page || "dashboard";
+    google.script.run
+      .withSuccessHandler(function(r){
+        if (r && r.ok && r.code) {
+          window.smecGo(window.APP_URL
+            + "?page=" + encodeURIComponent(page) + "&nc=" + encodeURIComponent(r.code));
+        } else { onFail && onFail('invalid'); }
+      })
+      .withFailureHandler(SMEC.wrapFail(function(){ onFail && onFail('network'); }, 'dashboard'))
+      .issueNavCode(DEVICE_TOKEN_URL);
+  }
+
+  // Data modul di browser (nomor RM untuk cetak, batch KLPCM) dihapus saat logout/sesi berakhir.
+  window.smecClearModuleStorage = function(){
+    try {
+      var ks = [];
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('RM_V56_PRINT_DATA_') === 0) ks.push(k); }
+      ks.forEach(function(k){ localStorage.removeItem(k); });
+    } catch (e) {}
+    try { sessionStorage.removeItem('klpcm_batch'); sessionStorage.removeItem('klpcm_view'); } catch (e) {}
+  };
+
+  // ✅ kalau dt hilang => logout
+  (function(){
+    if (!DEVICE_TOKEN_URL || String(DEVICE_TOKEN_URL).trim() === "") {
+      window.smecGo(window.APP_URL + "?action=logout");
+    }
+  })();
+
+  // ✅ pengecekan berkala ke SERVER: sesi berakhir setelah idle 2 jam (server-side).
+  // Tidak memakai jam komputer pengguna. Kegagalan jaringan TIDAK menyebabkan logout.
+  // Redirect ke halaman login tanpa mengakhiri sesi perangkat lain.
+  (function(){
+    var INTERVAL_MS = 5 * 60 * 1000;
+    var lastInput = Date.now();
+    var busy = false, redirected = false;
+
+    ['mousemove','keydown','click','scroll','touchstart'].forEach(function(ev){
+      window.addEventListener(ev, function(){ lastInput = Date.now(); }, { passive: true });
+    });
+
+    function expireNow(){
+      if (redirected) return;
+      redirected = true;
+      try { window.smecClearModuleStorage(); } catch (e) {}
+      try {
+        window.smecForgetToken();
+      } catch (e) {}
+      window.smecGo(window.APP_URL + '?action=logout');
+    }
+
+    function checkSession(){
+      if (busy || redirected || window.__smecReplaced) return;
+      if (!window.DEVICE_TOKEN_URL) return;
+      busy = true;
+      var userActive = (Date.now() - lastInput) < INTERVAL_MS;
+      google.script.run
+        .withSuccessHandler(function(ok){ busy = false; if (ok === false) expireNow(); })
+        .withFailureHandler(SMEC.wrapFail(function(){ busy = false; }, 'dashboard'))
+        .isLogin(window.DEVICE_TOKEN_URL, userActive);
+    }
+
+    setInterval(checkSession, INTERVAL_MS);
+    document.addEventListener('visibilitychange', function(){ if (!document.hidden) checkSession(); });
+    window.addEventListener('focus', checkSession);
+  })();
+</script>
+
+<div id="wrapper">
+
+  <!-- ================= SIDEBAR (aside#sidebar ada di sidebar.html) ================= -->
+  <!-- =====================================================================
+     SIDEBAR  (dimuat oleh dashboard.html lewat include('sidebar'))
+     Gaya ada di css.html. ID & fungsi lama dipertahankan:
+     #sidebar, #menuDashboard, #menuMaster, #menuJadwal, #subMaster, #subJadwal,
+     goPage(), toggleSub()  (toggleSub didefinisikan di dashboard.html)
+     ===================================================================== -->
+<aside id="sidebar" aria-label="Navigasi utama">
+
+  <!-- Sprite ikon (Lucide) - satu sistem ikon untuk seluruh aplikasi -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+      <symbol id="i-stethoscope" viewBox="0 0 24 24"><path d="M11 2v2"/><path d="M5 2v2"/><path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></symbol>
+      <symbol id="i-calendar-check" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+      <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="i-clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></symbol>
+      <symbol id="i-briefcase" viewBox="0 0 24 24"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol>
+      <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
+      <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Brand: logo SMEC yang SUDAH dipakai aplikasi (URL tidak diubah) -->
+  <div class="sb-brand">
+    <img id="sbLogo"
+         src="https://lh3.googleusercontent.com/d/1w8VFN6MwmXVG7z7rYGQb5On2CY-IZVqE"
+         alt="SMEC"
+         onerror="this.style.display='none'">
+    <div class="sb-brand-text">
+      <div class="sb-brand-title">Sistem Edukasi SMEC</div>
+      <div class="sb-brand-sub">SMEC Group</div>
+    </div>
+    <span class="sb-mark" aria-hidden="true">S</span>
+  </div>
+
+  <div class="sb-scroll">
+    <ul class="nav flex-column">
+
+      <!-- ================= DASHBOARD ================= -->
+      <li class="nav-item" id="menuDashboard">
+        <button type="button" class="nav-link" data-page="dashboard" data-tip="Dashboard" onclick="goPage('dashboard')">
+          <svg class="icon"><use href="#i-dashboard"/></svg><span class="nav-label">Dashboard</span>
+        </button>
+      </li>
+
+      <!-- ================= MASTER DATA ================= -->
+      <li class="nav-item nav-group" id="menuMaster">
+        <button type="button" class="nav-link" data-tip="Master Data" onclick="toggleSub('subMaster')">
+          <svg class="icon"><use href="#i-database"/></svg><span class="nav-label">Master Data</span>
+          <svg class="icon chev"><use href="#i-chevron-down"/></svg>
+        </button>
+
+        <ul class="nav flex-column sub-nav" id="subMaster">
+          <li class="nav-item" id="menuDokter">
+            <button type="button" class="nav-link" data-page="master_dokter" onclick="goPage('master_dokter')">
+              <svg class="icon icon-sm"><use href="#i-stethoscope"/></svg><span class="nav-label">Master Dokter</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuMasterTindakan">
+            <button type="button" class="nav-link" data-page="master_tindakan" onclick="goPage('master_tindakan')">
+              <svg class="icon icon-sm"><use href="#i-activity"/></svg><span class="nav-label">Master Tindakan</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuMasterKaryawan">
+            <button type="button" class="nav-link" data-page="master_karyawan" onclick="goPage('master_karyawan')">
+              <svg class="icon icon-sm"><use href="#i-users"/></svg><span class="nav-label">Master Karyawan</span>
+            </button>
+          </li>
+        </ul>
+      </li>
+
+      <!-- ================= VALIDASI SURKON ================= -->
+      <li class="nav-item" id="menuTerbitanNomorSurat">
+        <button type="button" class="nav-link" data-page="terbitan_nomor_surat" data-tip="Terbitan Nomor Surat" onclick="goPage('terbitan_nomor_surat')">
+          <svg class="icon"><use href="#i-printer"/></svg><span class="nav-label">Terbitan Nomor Surat</span>
+        </button>
+      </li>
+
+      <li class="nav-item" id="menuSuratGagalSidikJari">
+        <button type="button" class="nav-link" data-page="surat_gagal_sidik_jari" data-tip="Surat Gagal Sidik Jari" onclick="goPage('surat_gagal_sidik_jari')">
+          <svg class="icon"><use href="#i-printer"/></svg><span class="nav-label">Surat Gagal Sidik Jari</span>
+        </button>
+      </li>
+
+      <li class="nav-item" id="menuValidasiSurkon">
+        <button type="button" class="nav-link" data-page="validasi_surkon" data-tip="Validasi Surkon" onclick="goPage('validasi_surkon')">
+          <svg class="icon"><use href="#i-clipboard"/></svg><span class="nav-label">Validasi Surkon</span>
+        </button>
+      </li>
+
+      <!-- ================= JADWAL ================= -->
+      <li class="nav-item nav-group" id="menuJadwal">
+        <button type="button" class="nav-link" data-tip="Jadwal" onclick="toggleSub('subJadwal')">
+          <svg class="icon"><use href="#i-calendar"/></svg><span class="nav-label">Jadwal</span>
+          <svg class="icon chev"><use href="#i-chevron-down"/></svg>
+        </button>
+
+        <ul class="nav flex-column sub-nav" id="subJadwal">
+          <li class="nav-item" id="menuJadwalKamarBedah">
+            <button type="button" class="nav-link" data-page="jadwal_kamar_bedah" onclick="goPage('jadwal_kamar_bedah')">
+              <svg class="icon icon-sm"><use href="#i-scissors"/></svg><span class="nav-label">Jadwal Kamar Bedah</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuJadwalPoli">
+            <button type="button" class="nav-link" data-page="jadwal_poli" onclick="goPage('jadwal_poli')">
+              <svg class="icon icon-sm"><use href="#i-building"/></svg><span class="nav-label">Jadwal Poli</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuJadwalKaryawan">
+            <button type="button" class="nav-link" data-page="jadwal_karyawan" onclick="goPage('jadwal_karyawan')">
+              <svg class="icon icon-sm"><use href="#i-users"/></svg><span class="nav-label">Jadwal Karyawan</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuJadwalReservasi">
+            <button type="button" class="nav-link" data-page="jadwal_reservasi_dokter" onclick="goPage('jadwal_reservasi_dokter')">
+              <svg class="icon icon-sm"><use href="#i-calendar-check"/></svg><span class="nav-label">Jadwal Reservasi Dokter</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuJadwalPasien">
+            <button type="button" class="nav-link" data-page="jadwal_pasien" onclick="goPage('jadwal_pasien')">
+              <svg class="icon icon-sm"><use href="#i-user"/></svg><span class="nav-label">Jadwal Pasien</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuJadwalRencanaTindakan">
+            <button type="button" class="nav-link" data-page="jadwal_rencana_tindakan" onclick="goPage('jadwal_rencana_tindakan')">
+              <svg class="icon icon-sm"><use href="#i-clipboard"/></svg><span class="nav-label">Jadwal Rencana Tindakan</span>
+            </button>
+          </li>
+          <li class="nav-item" id="menuPasienDone">
+            <button type="button" class="nav-link" data-page="pasien_done" onclick="goPage('pasien_done')">
+              <svg class="icon icon-sm"><use href="#i-check-circle"/></svg><span class="nav-label">Pasien DONE</span>
+            </button>
+          </li>
+</ul>
+      </li>
+
+      <!-- ================= REKAM MEDIS SMEC (modul REKAM_MEDIS) ================= -->
+      <li class="nav-item" id="menuRekamMedis" style="display:none">
+        <button type="button" class="nav-link" data-page="rekam_medis" data-tip="Rekam Medis SMEC" onclick="goPage('rekam_medis')">
+          <svg class="icon"><use href="#i-file-text"/></svg><span class="nav-label">Rekam Medis SMEC</span>
+        </button>
+      </li>
+
+      <!-- ================= KLPCM (modul KLPCM, submenu) ================= -->
+      <li class="nav-item nav-group" id="menuKlpcm" style="display:none">
+        <button type="button" class="nav-link" data-tip="KLPCM" onclick="toggleSub('subKlpcm')">
+          <svg class="icon"><use href="#i-clipboard"/></svg><span class="nav-label">KLPCM</span>
+          <svg class="icon chev"><use href="#i-chevron-down"/></svg>
+        </button>
+        <ul class="nav flex-column sub-nav" id="subKlpcm">
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="dashboard" onclick="klpcmOpen('dashboard')">
+              <svg class="icon icon-sm"><use href="#i-dashboard"/></svg><span class="nav-label">Dashboard KLPCM</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="simrs" onclick="klpcmOpen('simrs')">
+              <svg class="icon icon-sm"><use href="#i-database"/></svg><span class="nav-label">SIMRS Data Processor</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="upload" onclick="klpcmOpen('upload')">
+              <svg class="icon icon-sm"><use href="#i-plus"/></svg><span class="nav-label">Upload Checker</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="generate" onclick="klpcmOpen('generate')">
+              <svg class="icon icon-sm"><use href="#i-layers"/></svg><span class="nav-label">Hasil Generate</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="koreksi" onclick="klpcmOpen('koreksi')">
+              <svg class="icon icon-sm"><use href="#i-clipboard"/></svg><span class="nav-label">Pengecekan dan Koreksi</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="riwayat" onclick="klpcmOpen('riwayat')">
+              <svg class="icon icon-sm"><use href="#i-clock"/></svg><span class="nav-label">Riwayat Koreksi</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="batch" onclick="klpcmOpen('batch')">
+              <svg class="icon icon-sm"><use href="#i-database"/></svg><span class="nav-label">Batch Pemeriksaan</span>
+            </button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link" data-kview="export" onclick="klpcmOpen('export')">
+              <svg class="icon icon-sm"><use href="#i-printer"/></svg><span class="nav-label">Hasil Final / Export</span>
+            </button>
+          </li>
+        </ul>
+      </li>
+
+    </ul>
+  </div>
+
+  <!-- ================= PENGATURAN AKUN ================= -->
+  <div class="sb-footer">
+    <ul class="nav flex-column">
+      <li class="nav-item" id="menuErrorLog" style="display:none">
+        <button type="button" class="nav-link" data-page="monitoring_error_log" data-tip="Monitoring Error Log" onclick="goPage('monitoring_error_log')">
+          <svg class="icon"><use href="#i-settings"/></svg><span class="nav-label">Monitoring Error Log</span>
+        </button>
+      </li>
+      <li class="nav-item" id="menuAkun">
+        <button type="button" class="nav-link" data-page="pengaturan_akun" data-tip="Pengaturan Akun" onclick="goPage('pengaturan_akun')">
+          <svg class="icon"><use href="#i-settings"/></svg><span class="nav-label">Pengaturan Akun</span>
+        </button>
+      </li>
+    </ul>
+  </div>
+</aside>
+
+<script>
+/* Tandai menu aktif + keadaan awal sidebar (tampilan saja) */
+(function(){
+  var wrap = document.getElementById('wrapper');
+  var mqMobile = window.matchMedia('(max-width: 991.98px)');
+  var KEY = 'smec_sb_collapsed';
+
+  function stored(){ try { return localStorage.getItem(KEY); } catch(e){ return null; } }
+  function applyInitial(){
+    if (!wrap) return;
+    if (mqMobile.matches){ wrap.classList.remove('toggled'); return; }
+    var s = stored();
+    var collapsed = (s === null) ? (window.innerWidth < 1200) : (s === '1');
+    wrap.classList.toggle('toggled', collapsed);
+  }
+  applyInitial();
+  var onChange = function(){ applyInitial(); };
+  if (mqMobile.addEventListener) mqMobile.addEventListener('change', onChange); else if (mqMobile.addListener) mqMobile.addListener(onChange);
+
+  var current = (typeof PAGE !== 'undefined') ? PAGE : 'dashboard';
+  var links = document.querySelectorAll('#sidebar .nav-link[data-page]');
+  for (var i = 0; i < links.length; i++){
+    if (links[i].getAttribute('data-page') === current){
+      links[i].classList.add('active');
+      links[i].setAttribute('aria-current', 'page');
+      var group = links[i].closest('.nav-group');
+      if (group){ group.classList.add('has-active'); }
+    }
+  }
+})();
+</script>
+
+  <div id="sidebarBackdrop" onclick="document.getElementById('wrapper').classList.remove('toggled')"></div>
+
+  <!-- ================= CONTENT ================= -->
+  <div id="content-wrapper">
+
+    <!-- ================= HEADER ================= -->
+    <!-- =====================================================================
+     TOPBAR  (dimuat oleh dashboard.html lewat include('header'))
+     Gaya ada di css.html. ID lama dipertahankan: #btnToggle, #userInfo, #btnLogout
+     Judul & breadcrumb diisi dari variabel PAGE (sudah ada di dashboard.html).
+     ===================================================================== -->
+<header class="topbar">
+  <div class="topbar-inner">
+
+    <button id="btnToggle" class="hamburger-btn" type="button" aria-label="Buka/tutup menu">
+      <svg class="icon" viewBox="0 0 24 24"><use href="#i-menu"/></svg>
+    </button>
+
+    <div class="topbar-title">
+      <nav class="breadcrumb-lite" id="breadcrumb" aria-label="Breadcrumb"></nav>
+      <div class="header-title" id="pageTitle">Dashboard</div>
+    </div>
+
+    <div class="user-area">
+      <div class="user-chip">
+        <span class="user-avatar" id="userAvatar" aria-hidden="true"></span>
+        <span class="user-meta">
+          <span id="userInfo" class="user-name" title=""></span>
+          <span id="userRoleText" class="user-role"></span>
+        </span>
+      </div>
+      <button class="btn btn-outline-secondary btn-sm" id="btnGantiPw" type="button" title="Ganti password akun Anda">
+        <span class="lbl">Ganti Password</span>
+      </button>
+      <button class="btn btn-secondary btn-sm btn-logout" id="btnLogout" type="button">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><use href="#i-logout"/></svg><span class="lbl">Logout</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<script>
+/* Judul halaman + breadcrumb (tampilan saja) */
+(function(){
+  var MAP = {
+    dashboard:               ['', 'Dashboard'],
+    master_dokter:           ['Master Data', 'Master Dokter'],
+    master_tindakan:         ['Master Data', 'Master Tindakan'],
+    master_karyawan:         ['Master Data', 'Master Karyawan'],
+    jadwal_kamar_bedah:      ['Jadwal', 'Jadwal Kamar Bedah'],
+    jadwal_poli:             ['Jadwal', 'Jadwal Poli'],
+    jadwal_karyawan:         ['Jadwal', 'Jadwal Karyawan'],
+    jadwal_reservasi_dokter: ['Jadwal', 'Jadwal Reservasi Dokter'],
+    jadwal_pasien:           ['Jadwal', 'Jadwal Pasien'],
+    jadwal_rencana_tindakan: ['Jadwal', 'Jadwal Rencana Tindakan'],
+    pasien_done:             ['Jadwal', 'Pasien Done'],
+    terbitan_nomor_surat:    ['Surat', 'Terbitan Nomor Surat'],
+    surat_gagal_sidik_jari:  ['Surat', 'Surat Gagal Sidik Jari'],
+    pengaturan_akun:         ['Akun', 'Pengaturan Akun'],
+    validasi_surkon:         ['Validasi', 'Validasi Surkon'],
+    monitoring_error_log:    ['Akun', 'Monitoring Error Log'],
+    rekam_medis:             ['Rekam Medis', 'Rekam Medis SMEC'],
+    klpcm:                   ['KLPCM', 'KLPCM']
+  };
+  var page = (typeof PAGE !== 'undefined') ? PAGE : 'dashboard';
+  var m = MAP[page] || ['', 'Dashboard'];
+  var crumb = document.getElementById('breadcrumb');
+  var title = document.getElementById('pageTitle');
+  if (title) title.textContent = m[1];
+  if (crumb){
+    var parts = ['Sistem Edukasi SMEC'];
+    if (m[0]) parts.push(m[0]);
+    crumb.innerHTML = parts.map(function(p, i){
+      return (i ? '<span class="sep">/</span>' : '') + '<span>' + p + '</span>';
+    }).join('');
+  }
+  document.title = m[1] + ' - Sistem Edukasi SMEC';
+})();
+</script>
+
+<script>
+/* Ganti password sendiri (validasi sebenarnya di backend: gantiPassword) */
+(function(){
+  var btn = document.getElementById('btnGantiPw');
+  if (!btn) return;
+  btn.addEventListener('click', function(){ window.SMEC_gantiPassword && window.SMEC_gantiPassword(false); });
+  window.SMEC_gantiPassword = function(wajib){
+    if (document.getElementById('gpOverlay')) return;
+    var ov = document.createElement('div');
+    ov.id = 'gpOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML =
+      '<div style="background:#fff;border-radius:10px;max-width:380px;width:100%;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.25)">' +
+      '<h5 style="margin:0 0 6px">Ganti Password</h5>' +
+      (wajib ? '<p class="text-warning small mb-2">Password Anda baru direset admin. Ganti sekarang.</p>' : '') +
+      '<div class="form-group"><label for="gpLama">Password lama</label><input id="gpLama" type="password" class="form-control" autocomplete="current-password"></div>' +
+      '<div class="form-group"><label for="gpBaru">Password baru (min. 6 karakter)</label><input id="gpBaru" type="password" class="form-control" autocomplete="new-password"></div>' +
+      '<div class="form-group"><label for="gpBaru2">Ulangi password baru</label><input id="gpBaru2" type="password" class="form-control" autocomplete="new-password"></div>' +
+      '<div id="gpMsg" class="small text-danger mb-2" role="alert"></div>' +
+      '<div class="d-flex justify-content-end" style="gap:8px">' +
+      (wajib ? '' : '<button type="button" class="btn btn-secondary btn-sm" id="gpBatal">Batal</button>') +
+      '<button type="button" class="btn btn-primary btn-sm" id="gpSimpan">Simpan</button></div></div>';
+    document.body.appendChild(ov);
+    var $ = function(id){ return document.getElementById(id); };
+    if ($('gpBatal')) $('gpBatal').onclick = function(){ ov.remove(); };
+    $('gpSimpan').onclick = function(){
+      var lama = $('gpLama').value, baru = $('gpBaru').value, baru2 = $('gpBaru2').value;
+      if (!lama || !baru) { $('gpMsg').textContent = 'Semua kolom wajib diisi'; return; }
+      if (baru !== baru2) { $('gpMsg').textContent = 'Konfirmasi password baru tidak sama'; return; }
+      if (window.SMEC && SMEC.busy && SMEC.busy('gantiPw')) return;
+      $('gpSimpan').disabled = true;
+      google.script.run
+        .withSuccessHandler(function(res){
+          if (window.SMEC && SMEC.idle) SMEC.idle('gantiPw');
+          if (res && res.status) { ov.remove(); if (window.SMEC && SMEC.toast) SMEC.toast('Password berhasil diganti'); else alert('Password berhasil diganti'); }
+          else { $('gpSimpan').disabled = false; $('gpMsg').textContent = (res && res.msg) || 'Gagal mengganti password'; }
+        })
+        .withFailureHandler(SMEC.wrapFail(function(err){
+          if (window.SMEC && SMEC.idle) SMEC.idle('gantiPw');
+          $('gpSimpan').disabled = false;
+          $('gpMsg').textContent = 'Gagal: ' + (err && err.message ? err.message : err);
+        }, 'header'))
+        .gantiPassword(lama, baru, window.DEVICE_TOKEN_URL || '');
+    };
+    $('gpLama').focus();
+  };
+  // setelah login dengan password hasil reset admin
+  try { if (sessionStorage.getItem('SMEC_WAJIB_GANTI_PW') === '1') { sessionStorage.removeItem('SMEC_WAJIB_GANTI_PW'); window.SMEC_gantiPassword(true); } } catch (e) {}
+})();
+</script>
+
+
+    <!-- ======================================================
+         SCRIPT NAVIGASI & AKSES MENU
+    ====================================================== -->
+    <script>
+      // ================= ROUTING =================
+      function goPage(page) {
+        navigateWithCode(page, function(why){
+          if (why === 'invalid') {   // sesi berakhir di server: kembali ke login
+            try { window.smecForgetToken(); } catch (e) {}
+            window.smecGo(window.APP_URL + '?action=logout');
+          } else if (window.SMEC && SMEC.toast) { SMEC.toast('Koneksi bermasalah. Coba lagi.', 'error'); }
+          else { alert('Koneksi bermasalah. Coba lagi.'); }
+        });
+      }
+
+      // ================= AKSES MENU =================
+      // Izin modul (REKAM_MEDIS, KLPCM): hanya DEVELOPER atau kunci eksplisit. Kepala Divisi TIDAK otomatis.
+      // Ini hanya tampilan; backend memeriksa ulang dari sesi (Auth_requireModule_).
+      function hasModule(key) { return USER_ROLE === 'developer' || USER_MENU.includes(key); }
+      function klpcmOpen(view) {
+        try { sessionStorage.setItem('klpcm_view', view); } catch (e) {}
+        if (PAGE === 'klpcm' && typeof window.KLPCM_go === 'function') {
+          window.KLPCM_go(view);
+          if (window.innerWidth < 992) document.getElementById('wrapper').classList.remove('toggled');
+        } else { goPage('klpcm'); }
+      }
+      window.KLPCM_syncNav = function(view) {
+        document.querySelectorAll('#subKlpcm .nav-link[data-kview]').forEach(function(b){
+          var on = b.getAttribute('data-kview') === view;
+          b.classList.toggle('active', on);
+          if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+        });
+        var t = document.getElementById('pageTitle');
+        var names = { dashboard: 'Dashboard KLPCM', simrs: 'SIMRS Data Processor', upload: 'Upload Checker', generate: 'Hasil Generate', koreksi: 'Pengecekan dan Koreksi', riwayat: 'Riwayat Koreksi', batch: 'Batch Pemeriksaan', export: 'Hasil Final / Export' };
+        if (t && names[view]) t.textContent = 'KLPCM – ' + names[view];
+      };
+
+      function hasMenu(menuKey) {
+        if ((USER_ROLE === 'developer' || USER_ROLE === 'kepala_divisi')) return true;
+        return USER_MENU.includes(menuKey);
+      }
+
+      function toggleMenu(menuId, menuKey) {
+        const el = document.getElementById(menuId);
+        if (!el) return;
+        el.style.display = hasMenu(menuKey) ? 'block' : 'none';
+      }
+
+      function toggleSub(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const wrap = document.getElementById('wrapper');
+        // sidebar ikon-saja (desktop): buka dulu sidebar agar submenu terlihat
+        if (wrap.classList.contains('toggled') && window.innerWidth >= 992) {
+          wrap.classList.remove('toggled');
+          try { localStorage.setItem('smec_sb_collapsed', '0'); } catch (e) {}
+        }
+        const open = !el.classList.contains('open');
+        el.classList.toggle('open', open);
+        if (el.parentElement) el.parentElement.classList.toggle('open', open);
+      }
+
+      // ================= MENU DASHBOARD =================
+      toggleMenu('menuDashboard', 'dashboard');
+      toggleMenu('menuValidasiSurkon', 'validasi_surkon');
+      toggleMenu('menuTerbitanNomorSurat', 'terbitan_nomor_surat');
+      toggleMenu('menuSuratGagalSidikJari', 'surat_gagal_sidik_jari');
+
+      // ================= MENU MASTER =================
+      toggleMenu('menuDokter', 'master_dokter');
+      toggleMenu('menuMasterTindakan', 'master_tindakan');
+      toggleMenu('menuMasterKaryawan', 'master_karyawan');
+
+      const menuMaster = document.getElementById('menuMaster');
+      if (menuMaster) {
+        const hasAnyMaster =
+          hasMenu('master_dokter') ||
+          hasMenu('master_tindakan') ||
+          hasMenu('master_karyawan');
+
+        menuMaster.style.display =
+          ((USER_ROLE === 'developer' || USER_ROLE === 'kepala_divisi') || hasAnyMaster) ? 'block' : 'none';
+      }
+
+      // ================= MENU JADWAL =================
+      toggleMenu('menuJadwalKamarBedah', 'jadwal_kamar_bedah');
+      toggleMenu('menuJadwalPoli', 'jadwal_poli');
+      toggleMenu('menuJadwalKaryawan', 'jadwal_karyawan');
+      toggleMenu('menuJadwalReservasi', 'jadwal_reservasi_dokter');
+      toggleMenu('menuJadwalPasien', 'jadwal_pasien');
+      toggleMenu('menuJadwalRencanaTindakan', 'jadwal_rencana_tindakan');
+      toggleMenu('menuPasienDone', 'jadwal_pasien');
+      const menuEL = document.getElementById('menuErrorLog');
+      if (menuEL) menuEL.style.display = (USER_ROLE === 'developer' || (USER_ROLE === 'editor' && USER_MENU.includes('monitoring_error_log'))) ? 'block' : 'none';
+
+      const menuJadwal = document.getElementById('menuJadwal');
+      if (menuJadwal) {
+        const hasAnyJadwal =
+          hasMenu('jadwal_kamar_bedah') ||
+          hasMenu('jadwal_poli') ||
+          hasMenu('jadwal_karyawan') ||
+          hasMenu('jadwal_reservasi_dokter') ||
+          hasMenu('jadwal_pasien') ||
+          hasMenu('jadwal_rencana_tindakan') ||
+          hasMenu('jadwal_pasien');
+
+        menuJadwal.style.display =
+          ((USER_ROLE === 'developer' || USER_ROLE === 'kepala_divisi') || hasAnyJadwal) ? 'block' : 'none';
+      }
+
+      // ================= MENU MODUL TERINTEGRASI =================
+      (function(){
+        var rm = document.getElementById('menuRekamMedis');
+        if (rm) rm.style.display = hasModule('REKAM_MEDIS') ? 'block' : 'none';
+        var kl = document.getElementById('menuKlpcm');
+        if (kl) kl.style.display = hasModule('KLPCM') ? 'block' : 'none';
+        if (PAGE === 'klpcm') {
+          var sk = document.getElementById('subKlpcm');
+          if (sk) { sk.classList.add('open'); if (sk.parentElement) { sk.parentElement.classList.add('open'); sk.parentElement.classList.add('has-active'); } }
+        }
+      })();
+
+      // ================= AUTO EXPAND SUBMENU =================
+      if (
+        [
+          'jadwal_kamar_bedah',
+          'jadwal_poli',
+          'jadwal_karyawan',
+          'jadwal_reservasi_dokter',
+          'jadwal_pasien',
+          'jadwal_rencana_tindakan',
+          'pasien_done'
+        ].includes(PAGE)
+      ) {
+        const sub = document.getElementById('subJadwal');
+        if (sub) { sub.classList.add('open'); if (sub.parentElement) sub.parentElement.classList.add('open'); }
+      }
+
+      if (['master_dokter', 'master_tindakan', 'master_karyawan'].includes(PAGE)) {
+        const sub = document.getElementById('subMaster');
+        if (sub) { sub.classList.add('open'); if (sub.parentElement) sub.parentElement.classList.add('open'); }
+      }
+
+      // ================= USER INFO =================
+      const userInfo = document.getElementById('userInfo');
+      if (userInfo) {
+        userInfo.innerText = USER_NAMA;
+        userInfo.title = USER_NAMA + ' (' + USER_ROLE + ')';
+      }
+      const userRoleText = document.getElementById('userRoleText');
+      if (userRoleText) userRoleText.innerText = String(USER_ROLE || '').replace(/_/g, ' ');
+      const userAvatar = document.getElementById('userAvatar');
+      if (userAvatar) {
+        const parts = String(USER_NAMA || '').trim().split(/\s+/).filter(Boolean);
+        userAvatar.textContent = ((parts[0] || '?').charAt(0) + (parts[1] ? parts[1].charAt(0) : '')).toUpperCase();
+      }
+
+      // ================= LOGOUT =================
+      const btnLogout = document.getElementById('btnLogout');
+      if (btnLogout) {
+        btnLogout.onclick = function () {
+          // Token tidak dikirim lewat URL. Hapus token lokal LEBIH DULU supaya halaman login tidak auto-resume,
+          // lalu cabut sesi di server (hanya perangkat ini), lalu pindah ke halaman login.
+          var tok = window.DEVICE_TOKEN_URL || '';
+          try { window.smecClearModuleStorage(); } catch (e) {}
+          try { localStorage.removeItem('AUTH2_DEVICE_TOKEN'); localStorage.removeItem('deviceToken'); } catch (e) {}
+          var done = false;
+          function go(){ if (done) return; done = true; window.smecGo(window.APP_URL + '?action=logout'); }
+          setTimeout(go, 4000);   // jaringan lambat: jangan menahan pengguna
+          google.script.run.withSuccessHandler(go).withFailureHandler(SMEC.wrapFail(go, 'dashboard')).logout(tok);
+        };
+      }
+
+      // ================= TOGGLE SIDEBAR =================
+      const btnToggle = document.getElementById('btnToggle');
+      if (btnToggle) {
+        btnToggle.onclick = function () {
+          const wrap = document.getElementById('wrapper');
+          wrap.classList.toggle('toggled');
+          if (window.innerWidth >= 992) {
+            try { localStorage.setItem('smec_sb_collapsed', wrap.classList.contains('toggled') ? '1' : '0'); } catch (e) {}
+          }
+        };
+      }
+    </script>
+
+    <!-- ================= MAIN CONTENT ================= -->
+    <main class="page-body" id="pageBody">
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+
+      
+
+      
+        <section class="container-fluid py-3" id="sgsjApp">
+<style>
+#sgsjApp .sg-card{background:#fff;border:1px solid #e5eaf0;border-radius:14px;padding:20px;margin-bottom:18px}
+#sgsjApp .sg-title{font-weight:700;color:#17324d}
+#sgsjApp .sg-muted{color:#64748b;font-size:13px}
+#sgsjApp table{font-size:13px}
+#sgsjApp .sg-actions{display:flex;gap:8px;flex-wrap:wrap}
+#sgsjApp .sg-number{font-weight:700;color:#174a7e}
+#sgsjApp .sg-status{min-height:22px}
+</style>
+<div class="d-flex justify-content-between align-items-center flex-wrap mb-3">
+ <div><h4 class="sg-title mb-1">Surat Gagal Sidik Jari</h4><div class="sg-muted">Surat Pernyataan Gagal Validasi Biometrik Peserta JKN</div></div>
+ <div class="sg-actions mt-2"><button class="btn btn-primary btn-sm" onclick="sgsjShowForm()">＋ Surat Baru</button><button class="btn btn-outline-secondary btn-sm" onclick="sgsjShowHistory()">Riwayat Surat</button></div>
+</div>
+<div id="sgsjFormCard" class="sg-card">
+ <h5 class="sg-title mb-3">Form Surat Pernyataan</h5>
+ <form id="sgsjForm" onsubmit="sgsjSubmit(event)">
+  <div class="form-row">
+   <div class="form-group col-md-6"><label>Nama Peserta <span class="text-danger">*</span></label><input id="sgsjNama" class="form-control" maxlength="150" required autocomplete="off"></div>
+   <div class="form-group col-md-6"><label>Nomor JKN (maksimal 13 digit) <span class="text-danger">*</span></label><input id="sgsjJkn" class="form-control" inputmode="numeric" maxlength="13" required placeholder="Masukkan nomor JKN"></div>
+   <div class="form-group col-md-6"><label>NIK (16 digit) <span class="text-danger">*</span></label><input id="sgsjNik" class="form-control" inputmode="numeric" maxlength="16" minlength="16" required placeholder="16 digit NIK"></div>
+   <div class="form-group col-md-6"><label>Petugas (otomatis dari akun login)</label><input id="sgsjPetugas" class="form-control" readonly tabindex="-1" value="Memuat..." autocomplete="off"><small class="text-muted">Diambil dari sesi login Anda dan diverifikasi oleh server.</small></div>
+   <div class="form-group col-12"><label>Alamat KTP <span class="text-danger">*</span></label><textarea id="sgsjAlamat" class="form-control" rows="3" maxlength="1000" required></textarea></div>
+  </div>
+  <div class="sg-status text-danger small mb-2" id="sgsjStatus" aria-live="polite"></div>
+  <button id="sgsjSubmitBtn" class="btn btn-primary" type="submit">Simpan & Cetak Surat</button>
+  <button class="btn btn-light ml-2" type="button" onclick="sgsjReset()">Bersihkan</button>
+ </form>
+</div>
+<div id="sgsjHistoryCard" class="sg-card" style="display:none">
+ <div class="d-flex justify-content-between align-items-center flex-wrap mb-3"><h5 class="sg-title mb-0">Riwayat Surat</h5><button class="btn btn-outline-secondary btn-sm" onclick="sgsjLoadHistory(sgsjPage)">Muat Ulang</button></div>
+ <div class="table-responsive"><table class="table table-bordered table-hover">
+ <thead class="thead-light"><tr><th>No. Surat</th><th>Tanggal</th><th>Nama Peserta</th><th>No. JKN</th><th>Petugas</th><th>Aksi</th></tr></thead>
+ <tbody id="sgsjHistoryBody"><tr><td colspan="6" class="text-center text-muted">Memuat data...</td></tr></tbody></table></div>
+ <div class="d-flex justify-content-between align-items-center flex-wrap"><small id="sgsjHistoryInfo" class="text-muted"></small><div class="sg-actions"><button class="btn btn-outline-secondary btn-sm" id="sgsjPrev" onclick="sgsjLoadHistory(sgsjPage-1)">Sebelumnya</button><button class="btn btn-outline-secondary btn-sm" id="sgsjNext" onclick="sgsjLoadHistory(sgsjPage+1)">Berikutnya</button></div></div>
+</div>
+<script>
+(function(){
+ const DT = String(window.DEVICE_TOKEN_URL || '');
+ window.sgsjPage=1;
+ const $=id=>document.getElementById(id);
+ const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ window.sgsjShowForm=function(){ $('sgsjFormCard').style.display='block';$('sgsjHistoryCard').style.display='none'; };
+ window.sgsjShowHistory=function(){ $('sgsjFormCard').style.display='none';$('sgsjHistoryCard').style.display='block';sgsjLoadHistory(1); };
+ window.sgsjReset=function(){ const p=$('sgsjPetugas').value;$('sgsjForm').reset();$('sgsjPetugas').value=p;$('sgsjStatus').textContent=''; };
+ window.sgsjSubmit=function(ev){
+  ev.preventDefault();
+  const data={nama:$('sgsjNama').value.trim(),jkn:$('sgsjJkn').value.replace(/\D/g,''),nik:$('sgsjNik').value.replace(/\D/g,''),alamat:$('sgsjAlamat').value.trim()};
+  if(!data.nama||!data.jkn||!data.nik||!data.alamat){$('sgsjStatus').textContent='Semua kolom wajib diisi.';return;}
+  if(data.jkn.length<1||data.jkn.length>13){$('sgsjStatus').textContent='Nomor JKN maksimal 13 digit.';return;}
+  if(data.nik.length!==16){$('sgsjStatus').textContent='NIK harus tepat 16 digit.';return;}
+  if($('sgsjSubmitBtn').disabled) return;
+  // Buka tab cetak langsung dari aksi submit agar tidak terkena popup blocker.
+  const printWindow=window.open('about:blank','_blank');
+  $('sgsjSubmitBtn').disabled=true;$('sgsjStatus').textContent='Menyimpan surat...';
+  google.script.run.withSuccessHandler(function(result){
+    $('sgsjSubmitBtn').disabled=false;$('sgsjStatus').className='sg-status text-success small mb-2';$('sgsjStatus').textContent='Surat tersimpan: '+result.nomorSurat;
+    if(printWindow) sgsjPrint(result,printWindow);
+    else $('sgsjStatus').textContent+=' · Izinkan pop-up untuk mencetak surat.';
+  }).withFailureHandler(SMEC.wrapFail(function(err){
+    $('sgsjSubmitBtn').disabled=false;
+    if(printWindow){try{printWindow.close();}catch(e){}}
+    $('sgsjStatus').className='sg-status text-danger small mb-2';$('sgsjStatus').textContent=err&&err.message?err.message:String(err);
+  }, 'surat_gagal_sidik_jari')).sgsjSimpanSurat(data,DT);
+ };
+ let histSeq=0;
+ window.sgsjLoadHistory=function(page){
+  const seq=++histSeq;
+  window.sgsjPage=Math.max(1,page||1);
+  $('sgsjHistoryBody').innerHTML='<tr><td colspan="6" class="text-center text-muted">Memuat data...</td></tr>';
+  google.script.run.withSuccessHandler(function(res){
+    if(seq!==histSeq) return;
+    const rows=res.rows||[];
+    $('sgsjHistoryBody').innerHTML=rows.length?rows.map(r=>'<tr><td class="sg-number">'+esc(r.nomorSurat)+'</td><td>'+esc(r.tanggal)+'</td><td>'+esc(r.nama)+'</td><td>'+esc(r.jkn)+'</td><td>'+esc(r.petugas)+'</td><td><button class="btn btn-sm btn-outline-primary" data-no="'+esc(r.nomorSurat)+'">Cetak Ulang</button></td></tr>').join(''):'<tr><td colspan="6" class="text-center text-muted">Belum ada riwayat surat.</td></tr>';
+    $('sgsjHistoryInfo').textContent='Total '+res.total+' surat · Halaman '+res.page+' dari '+res.totalPages;
+    $('sgsjPrev').disabled=res.page<=1;$('sgsjNext').disabled=res.page>=res.totalPages;
+    window.sgsjPage=res.page;
+  }).withFailureHandler(SMEC.wrapFail(function(err){if(seq!==histSeq) return;$('sgsjHistoryBody').innerHTML='<tr><td colspan="6" class="text-danger">'+esc(err.message||err)+'</td></tr>';}, 'surat_gagal_sidik_jari')).sgsjGetRiwayat(DT,window.sgsjPage,25);
+ };
+ $('sgsjHistoryBody').addEventListener('click',function(ev){
+  const b=ev.target.closest&&ev.target.closest('button[data-no]');
+  if(!b) return;
+  b.disabled=true;
+  const printWindow=window.open('about:blank','_blank');
+  if(!printWindow){b.disabled=false;alert('Pop-up diblokir. Izinkan pop-up untuk mencetak surat.');return;}
+  sgsjReprint(b.getAttribute('data-no'),b,printWindow);
+ });
+ window.sgsjReprint=function(no,btn,printWindow){
+  const done=function(){if(btn)btn.disabled=false;};
+  google.script.run.withSuccessHandler(function(d){
+   done();
+   if(!d){if(printWindow)printWindow.close();alert('Data surat tidak ditemukan.');return;}
+   sgsjPrint(d,printWindow);
+  }).withFailureHandler(SMEC.wrapFail(function(e){
+   done();if(printWindow){try{printWindow.close();}catch(ignore){}}
+   alert(e.message||e);
+  }, 'surat_gagal_sidik_jari')).sgsjGetDetail(no,DT);
+ };
+ window.sgsjPrint=function(d,printWindow){
+  const BLN=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+  const mt=String(d.tanggal||'').match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  const today=mt?(parseInt(mt[1],10)+' '+BLN[parseInt(mt[2],10)-1]+' '+mt[3]):new Date().toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric'});
+  const safe=esc;
+  const printHtml=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Surat Gagal Validasi Biometrik</title><style>
+  @page{size:A4 portrait;margin:1.5cm}body{font-family:"Times New Roman",serif;font-size:12pt;color:#000;line-height:1.35}
+  .kop{width:100%;border-collapse:collapse}.logo{width:125px}.judul-rs{font-size:20px;font-weight:bold;text-align:center}
+  .alamat-rs{text-align:center;font-size:10pt}.garis{border-top:3px solid #000;margin:8px 0 24px}
+  .judul{text-align:center;font-size:15pt;font-weight:bold}.nomor-surat{text-align:center;font-weight:600;margin:0 0 4px 0}.ttd{width:100%;margin-top:36px}.ttd td{width:50%;text-align:center;vertical-align:top}.spasi{height:90px}
+  </style></head><body>
+  <table class="kop"><tr><td width="150"><img class="logo" src="https://lh3.googleusercontent.com/d/1w8VFN6MwmXVG7z7rYGQb5On2CY-IZVqE"></td><td>
+  <div class="judul-rs">KLINIK UTAMA MATA SMEC MALANG</div><div class="alamat-rs">Jl. Sunandar Priyo Sudarmo No.55, Purwantoro, Kec. Blimbing, Kota Malang<br>Telp : 0341-4373333 · Fax : 0341-4373081<br>Email : malang@rsmatasmec.com</div></td></tr></table>
+  <div class="garis"></div><div class="nomor-surat">No: ${safe(d.nomorSurat)}</div>
+  <div class="judul">SURAT PERNYATAAN<br>GAGAL VALIDASI BIOMETRIK PESERTA JKN</div><br>
+  <p>Surat pernyataan ini dibuat dan ditandatangani di Malang pada ${safe(today)} oleh saya yang bertanda tangan di bawah ini:</p>
+  <table><tr><td width="155">Nama Peserta</td><td width="18">:</td><td>${safe(d.nama)}</td></tr><tr><td>Nomor JKN</td><td>:</td><td>${safe(d.jkn)}</td></tr><tr><td>NIK</td><td>:</td><td>${safe(d.nik)}</td></tr><tr><td>Alamat KTP</td><td>:</td><td>${safe(d.alamat)}</td></tr></table>
+  <br><p>Dengan ini menyatakan bahwa:</p><ol>
+  <li>Ditemukan kendala berupa kegagalan proses FRISTA (Face Recognition) dan perekaman/validasi sidik jari (fingerprint), sesuai dengan kondisi peserta yang menyebabkan proses validasi biometrik tidak dapat dilakukan.</li>
+  <li>Saya menandatangani surat pernyataan ini sebagai bentuk konfirmasi bahwa saya benar telah hadir dan menerima pelayanan di Klinik Mata SMEC pada tanggal tersebut.</li>
+  <li>Tidak ada unsur penyalahgunaan kartu JKN.</li>
+  <li>Apabila dikemudian hari terdapat hal yang tidak benar pada surat pernyataan ini, maka saya bersedia menerima sanksi sesuai ketentuan yang berlaku.</li></ol>
+  <p>Demikian surat pernyataan ini dibuat dengan sebenar-benarnya untuk dapat digunakan sebagaimana mestinya.</p>
+  <table class="ttd"><tr><td>Petugas KLINIK MATA SMEC</td><td>Malang, ${safe(today)}<br>Peserta JKN</td></tr><tr><td class="spasi"></td><td class="spasi"></td></tr><tr><td>(${safe(d.petugas||'____________________')})</td><td>(${safe(d.nama)})</td></tr></table>
+  </body></html>`;
+  if(!printWindow || printWindow.closed){
+   alert('Jendela cetak tidak tersedia. Klik Cetak Ulang dan izinkan pop-up browser.');
+   return;
+  }
+  const doc=printWindow.document;
+  doc.open();doc.write(printHtml);doc.close();
+  printWindow.focus();
+  let fired=false;
+  const go=function(){
+   if(fired)return;
+   fired=true;
+   try{
+    const ready=doc.fonts&&doc.fonts.ready;
+    if(ready&&typeof ready.then==='function'){
+     ready.then(function(){printWindow.focus();printWindow.print();});
+    }else{
+     printWindow.print();
+    }
+   }catch(e){alert('Gagal membuka dialog cetak: '+e.message);}
+  };
+  const img=doc.querySelector('img');
+  if(img&&!img.complete){
+   img.addEventListener('load',go,{once:true});
+   img.addEventListener('error',go,{once:true});
+   setTimeout(go,3000);
+  }else{
+   setTimeout(go,400);
+  }
+ };
+ // Nama petugas = akun login (diverifikasi server; field hanya tampilan).
+ window.sgsjLoadPetugas=function(){
+  const el=$('sgsjPetugas');
+  google.script.run.withSuccessHandler(function(r){el.value=(r&&r.nama)||'';})
+  .withFailureHandler(SMEC.wrapFail(function(err){el.value='';$('sgsjStatus').textContent=err&&err.message?err.message:String(err);}, 'surat_gagal_sidik_jari')).sgsjGetPetugasSaya(DT);
+ };
+ window.sgsjLoadPetugas();
+ // sanitize digit-only fields on entry
+ ['sgsjJkn','sgsjNik'].forEach(id=>$(id).addEventListener('input',function(){this.value=this.value.replace(/\D/g,'');}));
+})();
+</script>
+</section>
+
+      
+
+      
+
+      
+
+      
+
+      
+
+      
+
+    </main>
+
+  </div>
+</div>
+
+
+<script>
+/* Beri class loading/empty pada baris placeholder tabel (tampilan saja) */
+(function(){
+  var t = null;
+  function mark(){
+    var cells = document.querySelectorAll('#pageBody td[colspan]');
+    for (var i = 0; i < cells.length; i++){
+      var c = cells[i];
+      if (c.children.length > 0 && c.querySelector('button,input,select,a')) continue;
+      var txt = (c.textContent || '').trim().toLowerCase();
+      var loading = /^memuat/.test(txt);
+      var empty = !loading && /^(tidak ada|belum ada|data kosong|tidak ditemukan|belum)/.test(txt);
+      c.classList.toggle('is-loading', loading);
+      c.classList.toggle('is-empty', empty);
+    }
+  }
+  function schedule(){ clearTimeout(t); t = setTimeout(mark, 120); }
+  function start(){
+    var host = document.getElementById('pageBody');
+    if (!host) return;
+    mark();
+    new MutationObserver(schedule).observe(host, {childList:true, subtree:true, characterData:true});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
+
+</body>
+</html>
