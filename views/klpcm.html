@@ -1757,7 +1757,7 @@ function placeModal() {
 window.addEventListener('resize', placeModal);
 if (window.ResizeObserver && document.querySelector('.topbar')) new ResizeObserver(placeModal).observe(document.querySelector('.topbar'));
 function openModal(content) { var m = $('modal'); clear(m); add(m, content); placeModal(); $('modalbg').classList.add('k-on'); }
-function closeModal() { $('modalbg').classList.remove('k-on'); clear($('modal')); }
+function closeModal() { $('modalbg').classList.remove('k-on'); clear($('modal')); if (S.perluMuatUlang) { S.perluMuatUlang = false; reloadTable(); } }
 var BEDA_LABEL = { BARU_DITAMBAHKAN: 'File baru (tidak ada pada batch lama)', TIDAK_ADA_PADA_UNGGAHAN_BARU: 'Ada pada batch lama, tidak ada pada unggahan ini', JUMLAH_BARIS_BERBEDA: 'Jumlah baris berbeda', ISI_BERBEDA: 'Isi berbeda (jumlah baris sama)', TIDAK_DAPAT_DIBANDINGKAN: 'Batch lama tidak menyimpan sidik isi; hanya nama/jumlah baris yang dapat dibandingkan' };
 function diffTable(list) {
   if (!list || !list.length) return null;
@@ -2011,6 +2011,11 @@ function renderPencocokan(pc) {
 function renderPetugas(d, f, locked) {
   if (!f.temuan.length) return null;
   var sels = [];
+  function ambilPetugas() {
+    var items = [];
+    sels.forEach(function (x) { var v = x.sel.value === '__LAIN__' ? x.txt.value : x.sel.value; if (x.sel.value === '' && !x.awal) return; if (v !== x.awal) items.push({ temuanId: x.id, nama: v }); });
+    return items;
+  }
   var rows = f.temuan.map(function (t) {
     var names = [], seen = {};
     function addOpt(n, g) { var k = n.toUpperCase(); if (!seen[k]) { seen[k] = 1; names.push([n, g]); } }
@@ -2024,14 +2029,16 @@ function renderPetugas(d, f, locked) {
     sels.push({ id: t.id, sel: sel, txt: txt, awal: t.petugas });
     return h('tr', null, h('td', null, t.teks), h('td', null, sel, txt), h('td', { class: 'small' }, t.petugas ? (t.petugasManual ? 'pilihan petugas' : t.petugasSumber) : h('b', null, 'belum dipilih')));
   });
-  var btn = h('button', { class: 'btn p', disabled: locked, onclick: function () {
-    var items = [];
-    sels.forEach(function (x) { var v = x.sel.value === '__LAIN__' ? x.txt.value : x.sel.value; if (x.sel.value === '' && !x.awal) return; if (v !== x.awal) items.push({ temuanId: x.id, nama: v }); });
+  // tombol terpisah hanya bila tidak ada form koreksi (formulir tidak relevan); selain itu ikut tombol Simpan
+  var btn = f.relevan ? null : h('button', { class: 'btn p', disabled: locked, onclick: function () {
+    var items = ambilPetugas();
     if (!items.length) { toast('Tidak ada perubahan petugas.', true); return; }
     btn.disabled = true;
-    call('apiSavePetugas', [S.batchId, d.pasien.pasienId, f.key, items], 'Menyimpan penanggung jawab…').then(function (nd) { toast('Penanggung jawab disimpan.'); renderCek(nd, f.key); reloadTable(); }).catch(function () { btn.disabled = false; });
+    call('apiSavePetugas', [S.batchId, d.pasien.pasienId, f.key, items], 'Menyimpan penanggung jawab…').then(function (nd) { toast('Penanggung jawab disimpan.'); renderCek(nd, f.key); tandaiUbah(); }).catch(function () { btn.disabled = false; });
   } }, 'Simpan Penanggung Jawab');
-  return h('div', { class: 'card' }, h('h2', null, 'Temuan dan penanggung jawab'), h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Temuan', 'Penanggung jawab', 'Asal nama'].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))), h('div', { class: 'row', style: 'margin-top:8px' }, btn));
+  var kartu = h('div', { class: 'card' }, h('h2', null, 'Temuan dan penanggung jawab'), h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Temuan', 'Penanggung jawab', 'Asal nama'].map(function (x) { return h('th', null, x); }))), h('tbody', null, rows))), btn ? h('div', { class: 'row', style: 'margin-top:8px' }, btn) : null);
+  kartu.ambilPetugas = ambilPetugas;
+  return kartu;
 }
 
 function renderCek(d, formKey) {
@@ -2078,16 +2085,22 @@ function renderCek(d, formKey) {
       function sync() { var lengkap = st.querySelector('input:checked').value === 'LENGKAP'; rsn.style.display = lengkap ? 'none' : ''; }
       st.addEventListener('change', sync);
       var errBox = h('div');
+      function isiKoreksi() { return JSON.stringify([st.querySelector('input:checked').value, Array.prototype.map.call(rsn.querySelectorAll('input:checked'), function (c) { return c.value; }), lain.value.trim(), ket.value]); }
+      var awalKoreksi = null;
+      setTimeout(function () { awalKoreksi = isiKoreksi(); }, 0);
       var save = h('button', { class: 'btn p', onclick: function () {
         var status = st.querySelector('input:checked').value, alasan = [];
-        if (status === 'TIDAK_LENGKAP') {
+        var petugas = pt ? pt.ambilPetugas() : [];
+        // koreksi dikirim bila diubah; bila tidak ada perubahan sama sekali, berlaku seperti tombol Simpan Koreksi lama
+        var kirimKoreksi = !petugas.length || isiKoreksi() !== awalKoreksi;
+        if (kirimKoreksi && status === 'TIDAK_LENGKAP') {
           Array.prototype.forEach.call(rsn.querySelectorAll('input.k-alasan:checked'), function (c) { alasan.push(c.value); });
           lain.value.split(';').forEach(function (x) { if (x.trim()) alasan.push(x.trim()); });
           if (!alasan.length) { clear(errBox); add(errBox, h('div', { class: 'alert a-bad' }, 'Pilih atau tambahkan minimal satu alasan untuk status Tidak Lengkap.')); return; }
         }
         save.disabled = true;
-        call('apiSaveCorrection', [S.batchId, d.pasien.pasienId, f.key, { status: status, alasan: alasan, keterangan: ket.value }], 'Menyimpan koreksi…').then(function (nd) { toast('Koreksi disimpan (versi ' + nd.forms.filter(function (x) { return x.key === f.key; })[0].versi + ').'); renderCek(nd, f.key); reloadTable(); }).catch(function () { save.disabled = false; });
-      } }, 'Simpan Koreksi');
+        call('apiSaveAll', [S.batchId, d.pasien.pasienId, f.key, { petugas: petugas, koreksi: kirimKoreksi ? { status: status, alasan: alasan, keterangan: ket.value } : null }], 'Menyimpan…').then(function (nd) { toast('Tersimpan: ' + nd.tersimpan.join(' dan ') + '.'); renderCek(nd, f.key); tandaiUbah(); }).catch(function () { save.disabled = false; tandaiUbah(); }); // bisa tersimpan sebagian
+      } }, 'Simpan');
       body.push(h('div', { class: 'card' }, h('h2', null, 'Koreksi ' + f.label), st, rsn, h('div', { style: 'margin-top:8px' }, h('b', null, 'Keterangan')), ket, h('div', { class: 'savebar' }, errBox, h('div', { class: 'row' }, save))));
       setTimeout(sync, 0);
     } else body.push(h('div', { class: 'alert a-info' }, 'Formulir ini tidak relevan sehingga tidak dapat dikoreksi. Ubah relevansi di atas bila perlu.'));
@@ -2099,9 +2112,10 @@ function renderCek(d, formKey) {
   body.push(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: closeModal }, 'Tutup')));
   openModal(body);
   function adjust(data) {
-    call('apiAdjust', [S.batchId, d.pasien.pasienId, data], 'Menyimpan…').then(function (nd) { toast('Penyesuaian disimpan.'); renderCek(nd, f.key); reloadTable(); }).catch(function () { });
+    call('apiAdjust', [S.batchId, d.pasien.pasienId, data], 'Menyimpan…').then(function (nd) { toast('Penyesuaian disimpan.'); renderCek(nd, f.key); tandaiUbah(); }).catch(function () { });
   }
 }
+function tandaiUbah() { S.perluMuatUlang = true; } // tabel dimuat ulang sekali, saat jendela ditutup
 function reloadTable() { if (S.view === 'koreksi' || S.view === 'generate' || S.view === 'dashboard') { var y = window.scrollY; go(S.view); window.scrollTo(0, y); } }
 
 // ---------- Riwayat ----------
