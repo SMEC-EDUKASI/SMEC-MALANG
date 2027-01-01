@@ -1727,7 +1727,7 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
         <input
           type="text"
           id="rm_noRM"
-          placeholder="Masukkan No RM"
+          placeholder="Masukkan 10 digit No RM"
           autocomplete="off"
           inputmode="numeric"
         >
@@ -1901,30 +1901,38 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
      FORMAT NO RM
      ========================================================= */
 
+  // Pencarian hanya berjalan bila No RM sudah lengkap.
+  const PANJANG_RM = 10;
+  let nilaiTerakhir = '';
+
+  function petunjukPanjangRM(jumlah) {
+    setStatus('error', 'No RM harus ' + PANJANG_RM + ' digit (' + jumlah + '/' + PANJANG_RM + ').');
+  }
+
   noRMInput.addEventListener('input', function () {
 
-    // hanya angka
-    this.value = this.value.replace(/\D/g, '');
+    // hanya angka, maksimal 10 digit
+    const angka = this.value.replace(/\D/g, '');
+    this.value = angka.slice(0, PANJANG_RM);
+
+    // ketikan melebihi 10 digit tidak mengubah nomor: jangan mencari ulang
+    if (angka.length > PANJANG_RM && this.value === nilaiTerakhir) return;
+    nilaiTerakhir = this.value;
 
     resetTanggal();
 
     clearTimeout(timerPencarian);
 
-    const noRM = this.value.trim();
+    const noRM = this.value;
 
-    if (!noRM) {
+    if (noRM.length < PANJANG_RM) {
       setStatus('', '');
       return;
     }
 
-    /*
-     * Tunggu 500 ms setelah user selesai mengetik.
-     * Ini mencegah GAS dipanggil setiap kali tombol keyboard ditekan.
-     */
-
     timerPencarian = setTimeout(function () {
       cariTanggalPemeriksaan(noRM);
-    }, 500);
+    }, 200);
 
   });
 
@@ -1943,8 +1951,10 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
 
       const noRM = this.value.trim();
 
-      if (noRM) {
+      if (noRM.length === PANJANG_RM) {
         cariTanggalPemeriksaan(noRM);
+      } else if (noRM) {
+        petunjukPanjangRM(noRM.length);
       }
 
     }
@@ -1981,6 +1991,14 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
     rmRun()
 
       .onOk(function (result) {
+
+        if (noRMInput.value !== noRM) {
+          sedangMencari = false;
+          setLoading(false);
+          setStatus('', '');
+          if (noRMInput.value.length === PANJANG_RM) cariTanggalPemeriksaan(noRMInput.value);
+          return;
+        }
 
         const waktuSelesai =
           performance.now();
@@ -2114,6 +2132,15 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
 
 
       .onFail(function (error) {
+
+        if (noRMInput.value !== noRM) {
+          sedangMencari = false;
+          setLoading(false);
+          setStatus('', '');
+          if (noRMInput.value.length === PANJANG_RM) cariTanggalPemeriksaan(noRMInput.value);
+          return;
+        }
+
 
         const waktuSelesai =
           performance.now();

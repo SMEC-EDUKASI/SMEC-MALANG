@@ -1557,7 +1557,7 @@ window.DEVICE_TOKEN_URL = __SMEC_deviceToken__;
 #klpcmApp textarea{width:100%;min-height:70px}
 #klpcmApp .k-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 #klpcmApp .k-tabs{display:flex;gap:6px;flex-wrap:wrap}
-#klpcmApp .k-tab{padding:6px 12px;border-radius:20px;border:1px solid var(--line);background:#fff;cursor:pointer}
+#klpcmApp .k-tab{padding:6px 12px;border-radius:20px;border:1px solid var(--line);background:#fff;cursor:pointer;font:inherit;color:inherit;user-select:none;-webkit-user-select:none}
 #klpcmApp .k-tab.k-on{background:var(--primary);color:#fff;border-color:var(--primary)}
 #klpcmApp .k-tw{overflow:auto;border:1px solid var(--line);border-radius:8px}
 #klpcmApp table{border-collapse:collapse;width:100%;background:#fff}
@@ -1956,7 +1956,7 @@ function viewPatients(root, mode) {
   function draw(r) {
     T.page = r.page; clear(tabs); clear(body); clear(info);
     [['SEMUA', 'Semua Pasien'], ['TIDAK_LENGKAP', 'Tidak Lengkap'], ['LENGKAP', 'Lengkap'], ['DIKOREKSI', 'Sudah Dikoreksi']].concat(r.counts.PERLU_VERIFIKASI ? [['PERLU_VERIFIKASI', 'Perlu Konfirmasi']] : []).forEach(function (t) {
-      tabs.appendChild(h('span', { class: 'tab' + (T.filter === t[0] ? ' on' : ''), onclick: function () { T.filter = t[0]; T.page = 1; load(); } }, t[1] + ' (' + r.counts[t[0]] + ')'));
+      tabs.appendChild(h('button', { type: 'button', class: 'tab' + (T.filter === t[0] ? ' on' : ''), onclick: function () { T.filter = t[0]; T.page = 1; load(); } }, t[1] + ' (' + r.counts[t[0]] + ')'));
     });
     var cols = [['mr', 'No. MR'], ['jenis', 'Jenis Tagihan / Penanganan'], ['IDENTITAS', 'Identitas'], ['BPRJ', 'BPRJ'], ['GC', 'General Consent'], ['SP_BPJS', 'Surat BPJS'], ['SP_UMUM', 'Surat Umum'], ['LAPORAN', 'Laporan Tindakan'], ['IC', 'Inform Consent'], ['cross', 'Pencocokan'], ['status', 'Status Pasien']];
     var th = cols.map(function (c) { return h('th', { class: 'sort', onclick: function () { T.sortDir = T.sortBy === c[0] && T.sortDir === 'asc' ? 'desc' : 'asc'; T.sortBy = c[0]; load(); } }, c[1] + (T.sortBy === c[0] ? (T.sortDir === 'asc' ? ' ▲' : ' ▼') : '')); }).concat([h('th', null, 'Aksi')]);
