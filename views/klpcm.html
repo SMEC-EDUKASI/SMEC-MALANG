@@ -1676,7 +1676,7 @@ function extractZipEntries(JSZip, data) {
 // ZIPREADER>>
 
 // ===================== Aplikasi =====================
-var S = { user: null, batches: [], batchId: '', view: 'dashboard', forms: [], tbl: {}, busy: 0, upload: { payloads: [], rows: [], report: null } };
+var S = { user: null, batches: [], batchId: '', view: 'dashboard', forms: [], tbl: {}, busy: 0, upload: { payloads: [], rows: [], report: null }, cache: {} };
 var VIEWS = [['dashboard', 'Dashboard'], ['simrs', 'SIMRS Data Processor'], ['upload', 'Upload Checker'], ['generate', 'Hasil Generate'], ['koreksi', 'Pengecekan dan Koreksi'], ['riwayat', 'Riwayat Koreksi'], ['batch', 'Batch Pemeriksaan'], ['export', 'Hasil Final / Export']];
 var KELAS_LABEL = { LENGKAP: 'Lengkap', TIDAK_LENGKAP: 'Tidak Lengkap', PERLU_VERIFIKASI: 'Perlu Konfirmasi' };
 var CROSS_LABEL = { SESUAI: 'Sesuai', PERLU_KONFIRMASI: 'Perlu Konfirmasi', TIDAK_BERLAKU: '—' };
@@ -1805,16 +1805,22 @@ function go(v) {
   var f = { dashboard: viewDashboard, upload: viewUpload, generate: function (r) { viewPatients(r, 'generate'); }, koreksi: function (r) { viewPatients(r, 'koreksi'); }, riwayat: viewRiwayat, batch: viewBatch, export: viewExport }[v];
   f(main);
 }
-function refreshBatches(select) {
-  return call('apiListBatches').then(function (list) {
-    S.batches = list;
-    if (select) S.batchId = select; else if (!batchObj() && list.length) S.batchId = list[0].batchId;
-    var sel = $('batchSel'); clear(sel);
-    if (!list.length) sel.appendChild(h('option', { value: '' }, '(belum ada batch)'));
-    list.forEach(function (b) { sel.appendChild(h('option', { value: b.batchId, selected: b.batchId === S.batchId }, b.tanggalLabel + ' · ' + b.status + ' · ' + b.batchId)); });
-    try { sessionStorage.setItem('klpcm_batch', S.batchId); } catch (e) { /* abaikan */ }
-  });
+function isiBatch(list, select) {
+  S.batches = list;
+  if (select) S.batchId = select; else if (!batchObj()) S.batchId = list.length ? list[0].batchId : '';
+  var sel = $('batchSel'); clear(sel);
+  if (!list.length) sel.appendChild(h('option', { value: '' }, '(belum ada batch)'));
+  list.forEach(function (b) { sel.appendChild(h('option', { value: b.batchId, selected: b.batchId === S.batchId }, b.tanggalLabel + ' · ' + b.status + ' · ' + b.batchId)); });
+  try { sessionStorage.setItem('klpcm_batch', S.batchId); } catch (e) { /* abaikan */ }
+  simpanAwal();
 }
+function refreshBatches(select) {
+  S.cache = {};
+  return call('apiListBatches').then(function (list) { isiBatch(list, select); });
+}
+// Data pembuka (pengguna, daftar formulir, daftar batch; TANPA data pasien) diingat per tab.
+function simpanAwal() { try { sessionStorage.setItem('klpcm_awal', JSON.stringify({ t: kToken(), user: S.user, forms: S.forms, batches: S.batches })); } catch (e) { /* abaikan */ } }
+function bacaAwal() { try { var a = JSON.parse(sessionStorage.getItem('klpcm_awal')); return a && a.t === kToken() && a.user && a.forms && a.batches ? a : null; } catch (e) { return null; } }
 
 // ---------- Dashboard ----------
 function donut(parts, total) {
@@ -1951,12 +1957,19 @@ function viewPatients(root, mode) {
   function load() {
     var my = ++seq;   // abaikan respons lama bila pengguna sudah mengubah filter/pencarian (respons dapat tiba tidak berurutan)
     var q = { filter: T.filter, search: T.search, jenis: T.jenis, tanggal: T.tanggal, sortBy: T.sortBy, sortDir: T.sortDir, page: T.page, pageSize: T.pageSize, mode: mode === 'generate' ? 'generate' : 'efektif' };
-    rpc('apiPatients', S.batchId, q).then(function (r) { if (my === seq) draw(r); }, function (e) { if (my === seq) toast(e.message, true); });
+    // Tampilkan hasil terakhir seketika (hanya di memori halaman), lalu SELALU ambil yang terbaru dari server.
+    var kunci = S.batchId + JSON.stringify(q), lama = S.cache[kunci];
+    if (lama) { draw(lama); add(info, h('span', null, ' · memperbarui…')); } else body.style.opacity = '.45';
+    rpc('apiPatients', S.batchId, q).then(function (r) {
+      S.cache[kunci] = r;
+      if (my !== seq) return;
+      body.style.opacity = ''; draw(r);
+    }, function (e) { if (my === seq) { body.style.opacity = ''; toast(e.message, true); } });
   }
   function draw(r) {
     T.page = r.page; clear(tabs); clear(body); clear(info);
     [['SEMUA', 'Semua Pasien'], ['TIDAK_LENGKAP', 'Tidak Lengkap'], ['LENGKAP', 'Lengkap'], ['DIKOREKSI', 'Sudah Dikoreksi']].concat(r.counts.PERLU_VERIFIKASI ? [['PERLU_VERIFIKASI', 'Perlu Konfirmasi']] : []).forEach(function (t) {
-      tabs.appendChild(h('button', { type: 'button', class: 'tab' + (T.filter === t[0] ? ' on' : ''), onclick: function () { T.filter = t[0]; T.page = 1; load(); } }, t[1] + ' (' + r.counts[t[0]] + ')'));
+      tabs.appendChild(h('button', { type: 'button', class: 'tab' + (T.filter === t[0] ? ' on' : ''), onclick: function () { T.filter = t[0]; T.page = 1; var diklik = this; Array.prototype.forEach.call(tabs.children, function (x) { x.classList.toggle('k-on', x === diklik); }); load(); } }, t[1] + ' (' + r.counts[t[0]] + ')'));
     });
     var cols = [['mr', 'No. MR'], ['jenis', 'Jenis Tagihan / Penanganan'], ['IDENTITAS', 'Identitas'], ['BPRJ', 'BPRJ'], ['GC', 'General Consent'], ['SP_BPJS', 'Surat BPJS'], ['SP_UMUM', 'Surat Umum'], ['LAPORAN', 'Laporan Tindakan'], ['IC', 'Inform Consent'], ['cross', 'Pencocokan'], ['status', 'Status Pasien']];
     var th = cols.map(function (c) { return h('th', { class: 'sort', onclick: function () { T.sortDir = T.sortBy === c[0] && T.sortDir === 'asc' ? 'desc' : 'asc'; T.sortBy = c[0]; load(); } }, c[1] + (T.sortBy === c[0] ? (T.sortDir === 'asc' ? ' ▲' : ' ▼') : '')); }).concat([h('th', null, 'Aksi')]);
@@ -2115,7 +2128,7 @@ function renderCek(d, formKey) {
     call('apiAdjust', [S.batchId, d.pasien.pasienId, data], 'Menyimpan…').then(function (nd) { toast('Penyesuaian disimpan.'); renderCek(nd, f.key); tandaiUbah(); }).catch(function () { });
   }
 }
-function tandaiUbah() { S.perluMuatUlang = true; } // tabel dimuat ulang sekali, saat jendela ditutup
+function tandaiUbah() { S.perluMuatUlang = true; S.cache = {}; } // tabel dimuat ulang sekali, saat jendela ditutup
 function reloadTable() { if (S.view === 'koreksi' || S.view === 'generate' || S.view === 'dashboard') { var y = window.scrollY; go(S.view); window.scrollTo(0, y); } }
 
 // ---------- Riwayat ----------
@@ -2267,14 +2280,24 @@ function start() {
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
   // Batch aktif tetap terbawa saat berpindah submenu (disimpan per tab; bukan di URL).
   $('batchSel').addEventListener('change', function () { S.batchId = this.value; try { sessionStorage.setItem('klpcm_batch', S.batchId); } catch (e) { /* abaikan */ } go(S.view); });
-  loading(true, 'Memuat aplikasi…');
+  var saved = ''; try { saved = sessionStorage.getItem('klpcm_batch') || ''; } catch (e) { saved = ''; }
+  var view = 'dashboard'; try { view = sessionStorage.getItem('klpcm_view') || 'dashboard'; } catch (e) { view = 'dashboard'; }
+  function pakai(b) {
+    S.user = b.user; S.forms = b.forms;
+    var mau = S.batchId || saved;
+    isiBatch(b.batches, b.batches.some(function (x) { return x.batchId === mau; }) ? mau : '');
+  }
+  var awal = bacaAwal();
+  if (awal) { pakai(awal); go(view); } else loading(true, 'Memuat aplikasi…');
   rpc('apiBootstrap').then(function (b) {
-    loading(false);
-    S.user = b.user; S.forms = b.forms; S.batches = b.batches;
-    var saved = ''; try { saved = sessionStorage.getItem('klpcm_batch') || ''; } catch (e) { saved = ''; }
-    var view = 'dashboard'; try { view = sessionStorage.getItem('klpcm_view') || 'dashboard'; } catch (e) { view = 'dashboard'; }
-    return refreshBatches(b.batches.some(function (x) { return x.batchId === saved; }) ? saved : '').then(function () { go(view); });
+    if (!awal) { loading(false); pakai(b); go(view); return; }
+    var berubah = JSON.stringify([b.user, b.forms, b.batches]) !== JSON.stringify([awal.user, awal.forms, awal.batches]);
+    if (!berubah) return;
+    S.cache = {}; pakai(b);
+    // jangan gambar ulang saat jendela terbuka atau saat mengisi unggahan
+    if (!$('modalbg').classList.contains('k-on') && S.view !== 'upload' && S.view !== 'simrs') go(S.view);
   }).catch(function (e) {
+    if (awal) { toast(e.message, true); return; }
     loading(false); buildNav();
     add($('main'), h('div', { class: 'card' }, h('div', { class: 'alert a-bad' }, e.message)));
   });
